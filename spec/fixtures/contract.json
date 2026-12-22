@@ -1,0 +1,18 @@
+{
+  "validDates":["2024-02-29","2026-12-22"],
+  "invalidDates":["2023-02-29","2026-02-30","2026-13-01"],
+  "wallTimes":[
+    {"zone":"America/New_York","wall":"2026-03-08T02:30","instant":"2026-03-08T07:30:00Z"},
+    {"zone":"America/New_York","wall":"2026-11-01T01:30","instant":"2026-11-01T05:30:00Z"},
+    {"zone":"Asia/Shanghai","wall":"2026-01-01T00:00","instant":"2025-12-31T16:00:00Z"}
+  ],
+  "order":["0000000000009","0000000000010","0000000000100"],
+  "operations":[
+    {"operation":"create","patch":{"title":"Draft"},"baseVersion":0},
+    {"operation":"patch","patch":{"title":"Edited"},"baseVersion":1},
+    {"operation":"patch","patch":{"notes":"Independent"},"baseVersion":1},
+    {"operation":"patch","patch":{"title":"Collision"},"baseVersion":1,"conflict":"title"},
+    {"operation":"delete","patch":{},"baseVersion":2},
+    {"operation":"patch","patch":{"title":"Stale"},"baseVersion":1,"error":"deleted"}
+  ]
+}

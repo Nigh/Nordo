@@ -1,0 +1,50 @@
+# Nordo
+
+**To do, or not to do.** · [简体中文](README.zh-CN.md)
+
+Nordo is an offline task manager for Android and the web. Start on Android without an account. Run one Go process with SQLite when you want a browser interface, shared lists or synchronization.
+
+![Nordo desktop](docs/screenshots/web.png)
+
+<img src="docs/screenshots/android.png" width="220" alt="Android Weekend list"> <img src="docs/screenshots/mobile.png" width="220" alt="Mobile web task list">
+
+## What you can do
+
+- Collect tasks in Inbox or custom lists, add steps and notes, mark important items, search, reorder, duplicate and undo deletion.
+- Plan today independently of deadlines. Review overdue items, completed tasks and suggestions.
+- Repeat tasks on a schedule, keep completion history and receive local Android notifications.
+- Share a list with editors or viewers. Edit offline and synchronize when the server returns.
+- Use English or Simplified Chinese. Export JSON or CSV and preview imports.
+
+## Android
+
+Build with Docker using [Nigh/android-dev-docker](https://github.com/Nigh/android-dev-docker).
+
+```sh
+make android-debug
+```
+
+Copy `dist/nordo-debug.apk` to your Android 8+ device and open it to install. This is a development build. Keep your signing key for future upgrades. An unsigned release APK needs signing before installation. [Android guide](docs/ANDROID.md)
+
+## Self-host
+
+Until an image is published, build from this checkout.
+
+```sh
+docker compose up -d
+docker compose exec nordo /nordo setup-token
+```
+
+Visit [localhost:8080](http://localhost:8080), enter the short-lived token and create an administrator. The default Compose port is visible on all interfaces. Bind to loopback behind a TLS reverse proxy for production. Registration is disabled by default. [Deployment](docs/DEPLOYMENT.md) · [Backups](docs/BACKUP.md)
+
+## Privacy and offline use
+
+Local Android data stays on the device until you connect or export. Connected clients store local copies. A server administrator with filesystem access can read the database. Keep exports and backups private. No telemetry or third-party account is required. The PWA needs an initial sign-in and sync. Keep your browser storage and allow background work where appropriate. Browser eviction, device loss and clearing app data can destroy unsynchronized changes.
+
+## Development
+
+Use Go 1.27.5, Node 24, npm and Docker. Run `make setup`, `make build` and `make test`. See [development](docs/DEVELOPMENT.md), [architecture](docs/ARCHITECTURE.md), [sync](docs/SYNC.md), [migration](docs/MIGRATION.md), [tests](docs/TESTING.md), [security](docs/SECURITY.md), [performance](docs/PERFORMANCE.md) and [release](docs/RELEASE.md).
+
+Development status and outstanding verification are tracked in [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md). No official release has been published in this work session.
+
+[MIT](LICENSE)

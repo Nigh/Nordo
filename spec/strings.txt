@@ -1,0 +1,113 @@
+day|My Day|我的一天
+important|Important|重要
+planned|Planned|计划内
+all_tasks|All Tasks|全部任务
+completed|Completed|已完成
+overdue|Overdue|已逾期
+inbox|Inbox|收件箱
+add|Add a task|添加任务
+new_list|New list|新建清单
+search|Search tasks|搜索任务
+notes|Notes|备注
+save|Save|保存
+cancel|Cancel|取消
+delete_task|Delete|删除
+undo|Undo|撤销
+deleted|Task deleted|已删除任务
+due|Due date|截止日期
+time|Due time|截止时间
+reminder|Reminder|提醒
+repeat|Repeat|重复
+none|Never|从不
+daily|Daily|每天
+weekdays|Weekdays|工作日
+weekly|Weekly|每周
+monthly|Monthly|每月
+yearly|Yearly|每年
+steps|Steps|步骤
+copy_task|Duplicate|复制任务
+done|Complete|完成
+snooze|Snooze 10 min|稍后提醒（10 分钟）
+settings|Settings|设置
+connect|Connect|连接
+login|Sign in|登录
+logout|Sign out|退出登录
+register|Register|注册
+setup|Create administrator|创建管理员
+username|Username|用户名
+password|Password (10+ characters)|密码（至少 10 个字符）
+token|Invitation or setup token|邀请或初始化凭据
+offline|Offline|离线
+sync_now|Sync now|立即同步
+syncing|Syncing|正在同步
+synced|Synced|已同步
+failed|Check your input or connection|请检查输入或连接
+invalid|Check the title, dates and times|请检查标题、日期和时间
+empty|No tasks here|暂无任务
+suggestions|Suggestions|建议
+menu|Lists|清单
+close|Close|关闭
+move|Move|移动
+export_data|Export|导出
+import_data|Import|导入
+theme|Theme|主题
+language|Language|语言
+update|Update app|更新应用
+install|Install|安装
+confirm|Confirm|确认
+conflicts|Conflicts|冲突
+local|Local workspace|本地工作区
+server|Server URL|服务器地址
+alerts|Notifications require permission. Reminders may be delayed without exact alarms.|通知需要授权。未授权精确闹钟时提醒可能延迟。
+share|Share|共享
+accept|Accept invitation|接受邀请
+viewer|Viewer|查看者
+editor|Editor|编辑者
+back|Back|返回
+preview|Preview import|导入预览
+skip|Skip duplicates|跳过重复项
+group_name|Group|分组
+interval|Interval|间隔
+end_date|End date|结束日期
+last_day|Last day of month|每月最后一天
+from_completion|From completion|按完成日期
+backup|Create backup|创建备份
+registration|Public registration|公开注册
+merge|Merge local tasks|合并本地任务
+replace_data|Replace local workspace|替换本地工作区
+separate|Keep separate|独立保留
+warning|Replace local data? Export a backup first.|确认替换本地数据？请先导出备份。
+sort_up|Move up|上移
+sort_down|Move down|下移
+dynamic|Dynamic colors|动态颜色
+select_items|Select|选择
+rename|Name|名称
+icon|Icon|图标
+color|Color|颜色
+keep_local|Keep as local workspace|保留为本地工作区
+invite|Invite|邀请
+members|Members|成员
+leave|Leave list|退出共享
+choose|Choose a list|选择清单
+last_sync|Last sync|上次同步
+device|Device|设备
+revoke|Revoke|撤销权限
+change_password|Change password|修改密码
+reset_password|Reset password|重置密码
+test_connection|Test connection|测试连接
+connection_ok|Server reachable|连接正常
+apply_local|Use local changes|应用本地修改
+discard|Discard|放弃
+open|Open|打开
+more|Show more|显示更多
+pending|Pending changes|待同步修改
+owner|Owner|所有者
+confirm_delete|Delete this list and its tasks?|删除此清单及其中的任务？
+enable|Enable|启用
+disable|Disable|关闭
+offline_logout|Sign out locally? The server session will be revoked when this app reconnects.|仅在本地退出？应用重连后会撤销服务器会话。
+notification_permission|Allow notifications|允许通知
+exact_permission|Exact alarm settings|精确闹钟设置
+active_only|Web reminders work while Nordo is open.|Web 提醒仅在 Nordo 打开时运行。
+transfer_loss|CSV omits recurrence and steps. Use JSON to preserve them.|CSV 不包含重复规则和步骤，请使用 JSON 保留这些内容。
+invalid_version|Unsupported server version|不支持的服务器版本

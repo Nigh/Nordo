@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+docker run --rm -p 127.0.0.1:19832:19832 --name nordo-test-avd --device=/dev/kvm --user "$(id -u):$(id -g)" --group-add "$(stat -c %g /dev/kvm)" -e HOME=/workspace/dist/home -v "$PWD:/workspace" -w /workspace nordo-emulator:local sh -ec '
+export ANDROID_SDK_ROOT=/workspace/dist/sdk ANDROID_HOME=/workspace/dist/sdk ANDROID_AVD_HOME=/workspace/dist/home/avd
+mkdir -p "$ANDROID_AVD_HOME"
+if [ ! -d "$ANDROID_AVD_HOME/NordoTest.avd" ]; then
+cp -r /opt/android-sdk/cmdline-tools "$ANDROID_HOME/"
+echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n NordoTest -k "system-images;android-35;default;x86_64" -d pixel_6
+fi
+"$ANDROID_HOME/platform-tools/adb" start-server
+exec "$ANDROID_HOME/emulator/emulator" -avd NordoTest -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -no-boot-anim'

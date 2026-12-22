@@ -1,0 +1,15 @@
+services:
+  nordo:
+    build: .
+    image: ${NORDO_IMAGE:-nordo:local}
+    pull_policy: ${NORDO_PULL_POLICY:-never}
+    ports:
+      - "${NORDO_BIND:-8080}:8080"
+    volumes:
+      - nordo-data:/data
+    environment:
+      NORDO_BASE_URL: ${NORDO_BASE_URL:-}
+    read_only: true
+    restart: unless-stopped
+volumes:
+  nordo-data:

@@ -1,0 +1,5 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="add" android:shortcutShortLabel="@string/add" android:icon="@mipmap/nordo">
+        <intent android:action="io.github.nigh.nordo.ADD" android:targetPackage="io.github.nigh.nordo" android:targetClass="io.github.nigh.nordo.MainActivity"/>
+    </shortcut>
+</shortcuts>

@@ -1,0 +1,41 @@
+name: CI
+on:
+  push:
+  pull_request:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: |
+          test -z "$(gofmt -l server)"
+          python3 scripts/strings.py
+          git diff --exit-code
+          make test-server
+          cd server && go test -race ./...
+      - run: cd web && npm ci && npx playwright install --with-deps chromium firefox webkit
+      - run: make test-web test-e2e
+      - run: cd web && BROWSER=firefox npm run test:e2e && BROWSER=webkit npm run test:e2e && node tests/recovery.mjs
+      - run: make docker-build && python3 scripts/compose-test.py
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker pull xianii/android-dev:latest
+      - run: make test-android android-debug
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nordo-debug
+          path: dist/nordo-debug.apk

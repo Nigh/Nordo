@@ -1,0 +1,11 @@
+CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY,v TEXT NOT NULL);
+INSERT OR IGNORE INTO settings VALUES('epoch',hex(randomblob(16))),('revision','0'),('floor','0'),('registration','false');
+CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,name TEXT UNIQUE COLLATE NOCASE,hash TEXT NOT NULL,admin INTEGER,inbox TEXT,generation INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,user TEXT REFERENCES users,device TEXT,expires INTEGER,active INTEGER);
+CREATE TABLE IF NOT EXISTS members(list TEXT,user TEXT REFERENCES users,role TEXT,PRIMARY KEY(list,user));
+CREATE TABLE IF NOT EXISTS invites(token TEXT PRIMARY KEY,list TEXT,role TEXT,expires INTEGER);
+CREATE TABLE IF NOT EXISTS entities(id TEXT PRIMARY KEY,list TEXT,kind TEXT,private TEXT,body TEXT,fields TEXT,revision INTEGER);
+CREATE INDEX IF NOT EXISTS byList ON entities(list,revision);
+CREATE TABLE IF NOT EXISTS changes(revision INTEGER PRIMARY KEY,id TEXT,list TEXT,private TEXT,body TEXT);
+CREATE TABLE IF NOT EXISTS receipts(user TEXT,mutation TEXT,digest TEXT,result TEXT,PRIMARY KEY(user,mutation));
+PRAGMA user_version=1;

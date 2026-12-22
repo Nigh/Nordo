@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+mkdir -p "$HOME/.gradle" "$HOME/.android" "$HOME/.adb"
+docker image inspect nordo-android:36 >/dev/null 2>&1 || docker build -f scripts/android.Dockerfile -t nordo-android:36 scripts
+exec docker run --rm --user "$(id -u):$(id -g)" -e ANDROID_USER_HOME=/home/android-dev/.android -e GRADLE_USER_HOME=/home/android-dev/.gradle -e HOME=/home/android-dev \
+-v "$PWD:/workspace" -w /workspace/android \
+-v "$HOME/.gradle:/home/android-dev/.gradle" -v "$HOME/.android:/home/android-dev/.android" -v "$HOME/.adb:/home/android-dev/.adb" \
+nordo-android:36 "$@"

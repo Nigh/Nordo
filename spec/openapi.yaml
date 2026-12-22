@@ -1,0 +1,1089 @@
+openapi: 3.1.0
+info:
+  title: Nordo
+  version: 1.0.0
+paths:
+  /api/v1/info:
+    get:
+      summary: 服务信息、协议版本和初始化状态
+      parameters: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Info'
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security: []
+  /api/v1/setup:
+    post:
+      summary: 首次管理员初始化
+      parameters:
+      - in: header
+        name: X-Nordo
+        required: true
+        schema:
+          const: '1'
+      - in: header
+        name: X-Nordo-Client
+        schema:
+          enum:
+          - android
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Credentials'
+  /api/v1/auth/login:
+    post:
+      summary: 登录
+      parameters:
+      - in: header
+        name: X-Nordo
+        required: true
+        schema:
+          const: '1'
+      - in: header
+        name: X-Nordo-Client
+        schema:
+          enum:
+          - android
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Credentials'
+  /api/v1/auth/register:
+    post:
+      summary: 注册
+      parameters:
+      - in: header
+        name: X-Nordo
+        required: true
+        schema:
+          const: '1'
+      - in: header
+        name: X-Nordo-Client
+        schema:
+          enum:
+          - android
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Credentials'
+  /api/v1/auth/logout:
+    post:
+      summary: 退出
+      parameters:
+      - in: header
+        name: X-Nordo
+        required: true
+        schema:
+          const: '1'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {}
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Manage'
+  /api/v1/auth/me:
+    get:
+      summary: 当前账户
+      parameters: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/auth/password:
+    post:
+      summary: 修改密码
+      parameters:
+      - in: header
+        name: X-Nordo
+        required: true
+        schema:
+          const: '1'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {}
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Manage'
+  /api/v1/devices:
+    get:
+      summary: 设备和会话
+      parameters: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {}
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/sync/push:
+    post:
+      summary: 提交修改
+      parameters:
+      - in: header
+        name: X-Nordo
+        required: true
+        schema:
+          const: '1'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Results'
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Push'
+  /api/v1/sync/pull:
+    get:
+      summary: 拉取增量
+      parameters:
+      - in: query
+        name: cursor
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Page'
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/sync/snapshot:
+    get:
+      summary: 获取一致性快照
+      parameters: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Page'
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/events:
+    get:
+      summary: SSE 通知
+      parameters: []
+      responses:
+        '200':
+          description: Success
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/lists:
+    get:
+      summary: 查询可访问清单
+      parameters:
+      - in: query
+        name: after
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Entities'
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/tasks:
+    get:
+      summary: 分页查询任务
+      parameters:
+      - in: query
+        name: after
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Entities'
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/export:
+    get:
+      summary: 导出
+      parameters:
+      - in: query
+        name: format
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Archive'
+            text/csv:
+              schema:
+                type: string
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/import/preview:
+    post:
+      summary: 导入预览
+      parameters:
+      - in: header
+        name: X-Nordo
+        required: true
+        schema:
+          const: '1'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportResult'
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Archive'
+          text/csv:
+            schema:
+              type: string
+  /api/v1/import:
+    post:
+      summary: 事务导入
+      parameters:
+      - in: header
+        name: X-Nordo
+        required: true
+        schema:
+          const: '1'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportResult'
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Archive'
+          text/csv:
+            schema:
+              type: string
+  /healthz:
+    get:
+      summary: 进程健康检查
+      parameters: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {}
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security: []
+  /readyz:
+    get:
+      summary: 数据库和迁移就绪检查
+      parameters: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {}
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security: []
+  /api/v1/devices/revoke:
+    post:
+      summary: 撤销设备
+      parameters:
+      - in: header
+        name: X-Nordo
+        required: true
+        schema:
+          const: '1'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Manage'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {}
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/invite:
+    post:
+      summary: 生成注册或共享邀请码
+      parameters:
+      - in: header
+        name: X-Nordo
+        required: true
+        schema:
+          const: '1'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Manage'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {}
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/accept:
+    post:
+      summary: 接受共享
+      parameters:
+      - in: header
+        name: X-Nordo
+        required: true
+        schema:
+          const: '1'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Manage'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {}
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/members:
+    post:
+      summary: 查看清单成员
+      parameters:
+      - in: header
+        name: X-Nordo
+        required: true
+        schema:
+          const: '1'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Manage'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {}
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/member:
+    post:
+      summary: 修改权限、移除成员或退出
+      parameters:
+      - in: header
+        name: X-Nordo
+        required: true
+        schema:
+          const: '1'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Manage'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {}
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/admin/users:
+    get:
+      summary: 列出账户
+      parameters: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {}
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/admin/registration:
+    post:
+      summary: 配置注册
+      parameters:
+      - in: header
+        name: X-Nordo
+        required: true
+        schema:
+          const: '1'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Manage'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {}
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/admin/reset:
+    post:
+      summary: 重置密码
+      parameters:
+      - in: header
+        name: X-Nordo
+        required: true
+        schema:
+          const: '1'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Manage'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {}
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/admin/backup:
+    post:
+      summary: 在线备份
+      parameters:
+      - in: header
+        name: X-Nordo
+        required: true
+        schema:
+          const: '1'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Manage'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {}
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/sync/state:
+    get:
+      summary: 同步历史与授权代次
+      parameters: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/State'
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/invite/revoke:
+    post:
+      summary: 撤销有效邀请
+      parameters:
+      - in: header
+        name: X-Nordo
+        required: true
+        schema:
+          const: '1'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Manage'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema: {}
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+components:
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+      required:
+      - error
+    Credentials:
+      type: object
+      properties:
+        username:
+          type: string
+        password:
+          type: string
+          minLength: 10
+          maxLength: 1024
+        deviceId:
+          type: string
+          format: uuid
+        token:
+          type: string
+      required:
+      - username
+      - password
+    Session:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        deviceId:
+          type: string
+          format: uuid
+        token:
+          type: string
+      required:
+      - id
+      - deviceId
+    Account:
+      type: object
+      properties:
+        ID:
+          type: string
+          format: uuid
+        Device:
+          type: string
+          format: uuid
+        Inbox:
+          type: string
+          format: uuid
+        Admin:
+          type: boolean
+        Name:
+          type: string
+        Generation:
+          type: integer
+          minimum: 0
+      required:
+      - ID
+      - Device
+      - Inbox
+      - Admin
+      - Name
+    Manage:
+      type: object
+      properties:
+        token:
+          type: string
+        listId:
+          type: string
+          format: uuid
+        userId:
+          type: string
+          format: uuid
+        deviceId:
+          type: string
+          format: uuid
+        role:
+          enum:
+          - editor
+          - viewer
+          - ''
+        password:
+          type: string
+        open:
+          type: boolean
+    Rule:
+      type: object
+      properties:
+        frequency:
+          enum:
+          - daily
+          - weekdays
+          - weekly
+          - monthly
+          - yearly
+        interval:
+          type: integer
+          minimum: 1
+          maximum: 999
+        basis:
+          enum:
+          - scheduled
+          - completed
+        weekdays:
+          type: array
+          items:
+            type: integer
+            minimum: 1
+            maximum: 7
+        monthDay:
+          type: integer
+          minimum: 0
+          maximum: 31
+        endDate:
+          type:
+          - string
+          - 'null'
+        lastDayOfMonth:
+          type: boolean
+        timeZone:
+          type: string
+      required:
+      - frequency
+    Step:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        completed:
+          type: boolean
+      required:
+      - id
+      - title
+      - completed
+    Entity:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        listId:
+          type: string
+          format: uuid
+        entityType:
+          enum:
+          - task
+          - list
+          - personal
+        version:
+          type: integer
+          minimum: 0
+        title:
+          type: string
+        notes:
+          type: string
+        sortKey:
+          type: string
+        important:
+          type: boolean
+        completed:
+          type: boolean
+        completedAt:
+          type:
+          - string
+          - 'null'
+        dueDate:
+          type:
+          - string
+          - 'null'
+        dueTime:
+          type:
+          - string
+          - 'null'
+        timeZone:
+          type:
+          - string
+          - 'null'
+        myDayDate:
+          type:
+          - string
+          - 'null'
+        taskId:
+          type: string
+          format: uuid
+        reminder:
+          type:
+          - string
+          - 'null'
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/Step'
+        recurrence:
+          oneOf:
+          - $ref: '#/components/schemas/Rule'
+          - type: 'null'
+        recurrenceId:
+          type:
+          - string
+          - 'null'
+        occurrenceKey:
+          type:
+          - string
+          - 'null'
+        sequence:
+          type: string
+        createdAt:
+          type: string
+        updatedAt:
+          type: string
+        deletedAt:
+          type:
+          - string
+          - 'null'
+        icon:
+          type: string
+        color:
+          type: string
+        group:
+          type: string
+        inbox:
+          type: boolean
+      required:
+      - id
+      - listId
+      - entityType
+      - title
+    Mutation:
+      type: object
+      properties:
+        mutationId:
+          type: string
+          format: uuid
+        deviceId:
+          type: string
+          format: uuid
+        entityId:
+          type: string
+          format: uuid
+        entityType:
+          enum:
+          - task
+          - list
+          - personal
+        operation:
+          enum:
+          - create
+          - patch
+          - move
+          - reorder
+          - complete
+          - reopen
+          - delete
+          - restore
+        baseVersion:
+          type: integer
+          minimum: 0
+        patch:
+          type: object
+      required:
+      - mutationId
+      - deviceId
+      - entityId
+      - entityType
+      - operation
+      - baseVersion
+      - patch
+    Push:
+      type: object
+      properties:
+        mutations:
+          type: array
+          items:
+            $ref: '#/components/schemas/Mutation'
+          maxItems: 100
+      required:
+      - mutations
+    Results:
+      type: array
+      items:
+        type: object
+        properties:
+          entity:
+            $ref: '#/components/schemas/Entity'
+          conflicts:
+            type: object
+          error:
+            type: string
+          status:
+            type: integer
+            minimum: 0
+    Page:
+      type: object
+      properties:
+        cursor:
+          type: string
+        more:
+          type: boolean
+        changes:
+          type: array
+          items:
+            $ref: '#/components/schemas/Entity'
+      required:
+      - cursor
+      - more
+      - changes
+    Archive:
+      type: object
+      properties:
+        format:
+          const: nordo
+        version:
+          const: 1
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Entity'
+      required:
+      - format
+      - version
+      - items
+    ImportResult:
+      type: object
+      properties:
+        added:
+          type: integer
+          minimum: 0
+        skipped:
+          type: integer
+          minimum: 0
+        preview:
+          type: boolean
+    State:
+      type: object
+      properties:
+        epoch:
+          type: string
+        generation:
+          type: integer
+          minimum: 0
+    Info:
+      type: object
+      properties:
+        setup:
+          type: boolean
+        api:
+          type: integer
+          minimum: 0
+    Entities:
+      type: array
+      items:
+        $ref: '#/components/schemas/Entity'
+  securitySchemes:
+    cookie:
+      type: apiKey
+      in: cookie
+      name: nordo
+    bearer:
+      type: http
+      scheme: bearer
+security:
+- cookie: []
+- bearer: []

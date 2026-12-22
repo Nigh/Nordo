@@ -1,0 +1,298 @@
+@import "tailwindcss";
+@plugin "daisyui";
+@import "@xianii/design-system/theme.css";
+:root {
+  font:
+    15px/1.5 system-ui,
+    sans-serif;
+  color: var(--color-base-content);
+  background: var(--color-base-100);
+  --line: color-mix(in srgb, currentColor 12%, transparent);
+  --accent: light-dark(#17685e, #95dfc8);
+  --tint: color-mix(in srgb, var(--accent) 11%, transparent);
+}
+:root[data-theme="xianii"] {
+  color-scheme: dark;
+}
+button {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+  text-align: left;
+}
+button:hover {
+  color: var(--accent);
+}
+button:disabled {
+  opacity: 0.4;
+}
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+h1 {
+  font-size: 1.75rem;
+  line-height: 1.35;
+  font-weight: 650;
+  letter-spacing: -0.035em;
+}
+h2 {
+  font-weight: 600;
+  font-size: 1.25rem;
+}
+p,
+small,
+.sync,
+.empty {
+  opacity: 0.68;
+}
+.auth {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  background: var(--color-base-200);
+}
+.auth form {
+  width: min(330px, 86vw);
+  display: grid;
+  gap: 16px;
+}
+.auth p {
+  margin: -12px 0 12px;
+}
+.auth button {
+  justify-content: center;
+}
+.btn-primary {
+  background: var(--accent);
+  color: var(--color-base-100);
+  border: none;
+}
+.shell {
+  display: flex;
+  height: 100dvh;
+  overflow: hidden;
+}
+nav,
+.workspace,
+aside {
+  display: flex;
+  flex-direction: column;
+}
+nav {
+  width: 250px;
+  padding: 26px 16px 14px;
+  background: color-mix(
+    in srgb,
+    var(--color-base-200) 65%,
+    var(--color-base-100)
+  );
+  border-right: 1px solid var(--line);
+}
+.brand,
+.find,
+.task,
+header,
+.quick,
+.actions,
+.action,
+aside label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.brand {
+  font-weight: 700;
+  font-size: 1.3rem;
+  padding: 0 12px 25px;
+  letter-spacing: -0.04em;
+}
+.find {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 9px 12px;
+  margin-bottom: 18px;
+}
+.find input,
+.quick input {
+  flex: 1;
+  min-width: 0;
+  outline: none;
+}
+.find:focus-within,
+.quick:focus-within {
+  border-color: var(--accent);
+}
+nav button {
+  width: 100%;
+  padding: 8px 12px;
+  gap: 14px;
+  border-radius: 7px;
+}
+nav button:hover,
+.task:hover {
+  background-color: var(--line);
+}
+.active {
+  background: var(--tint);
+  color: var(--accent);
+}
+hr {
+  margin: 14px 0;
+  border-color: var(--line);
+}
+.workspace {
+  padding: 34px clamp(20px, 4vw, 60px) 24px;
+  flex: 1;
+  min-width: 0;
+}
+.workspace p {
+  margin: 3px 0 25px;
+}
+.sync,
+.close,
+.brand button {
+  margin-left: auto;
+  font-size: 0.85rem;
+}
+.scroll {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+}
+.task {
+  border-bottom: 1px solid var(--line);
+  min-height: 58px;
+  padding: 5px 10px 5px 2px;
+}
+.task .name {
+  flex: 1;
+  display: grid;
+  gap: 0;
+  overflow-wrap: anywhere;
+}
+.done .name span {
+  text-decoration: line-through;
+  opacity: 0.55;
+}
+.late {
+  color: var(--color-error);
+}
+.grip {
+  position: relative;
+  cursor: grab;
+  opacity: 0.45;
+}
+.grip input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+}
+.grip:hover input,
+.grip input:focus,
+.grip input:checked {
+  opacity: 1;
+}
+.empty {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  margin-top: 18vh;
+}
+.quick {
+  margin-top: 15px;
+  border: 1px solid var(--line);
+  padding: 6px 16px;
+  border-radius: 10px;
+  color: var(--accent);
+}
+.quick input {
+  color: var(--color-base-content);
+}
+aside {
+  width: 340px;
+  border-left: 1px solid var(--line);
+  padding: 20px 24px;
+  gap: 16px;
+  overflow: auto;
+  background: var(--color-base-100);
+}
+aside label,
+.actions {
+  justify-content: space-between;
+}
+aside label {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+aside .title {
+  font-size: 1.3rem;
+  font-weight: 600;
+}
+aside textarea {
+  min-height: 130px;
+}
+aside > * {
+  flex-shrink: 0;
+}
+.toastmsg {
+  position: fixed;
+  bottom: 90px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 12px 22px;
+  background: var(--color-base-content);
+  color: var(--color-base-100);
+  border-radius: 8px;
+  z-index: 10;
+}
+.mobile {
+  display: none;
+}
+@media (max-width: 1199px) {
+  aside {
+    position: fixed;
+    inset: 0 0 0 auto;
+    box-shadow: -8px 0 25px #0001;
+    z-index: 3;
+  }
+}
+@media (max-width: 767px) {
+  .mobile {
+    display: flex;
+  }
+  nav {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 2;
+    width: min(340px, 100vw);
+    box-shadow: 0 0 0 100vw #0004;
+  }
+  nav.shown {
+    display: flex;
+  }
+  .workspace {
+    padding: 18px 16px calc(16px + env(safe-area-inset-bottom));
+  }
+  aside {
+    width: 100%;
+  }
+  h1 {
+    font-size: 1.4rem;
+  }
+  .grip {
+    display: none;
+  }
+  .task {
+    gap: 10px;
+  }
+  .sync {
+    font-size: 0.78rem;
+  }
+}

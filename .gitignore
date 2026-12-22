@@ -1,0 +1,14 @@
+dist/
+node_modules/
+.gradle/
+.kotlin/
+build/
+local.properties
+*.jks
+*.keystore
+*.db*
+.env*
+/data/
+playwright-report/
+test-results/
+server/nordo
