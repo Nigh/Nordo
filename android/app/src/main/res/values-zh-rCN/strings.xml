@@ -114,4 +114,5 @@
     <string name="data_settings">导入与导出</string>
     <string name="notifications">通知</string>
     <string name="about_nordo">关于 Nordo</string>
+    <string name="resume_account">返回原账号</string>
 </resources>

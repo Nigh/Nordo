@@ -5,10 +5,13 @@ import android.security.keystore.*
 import android.util.Base64
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.room.withTransaction
@@ -76,8 +79,6 @@ internal suspend fun login(
     url: String,
     name: String,
     pass: String,
-    register: Boolean,
-    invite: String,
 ): String =
     withContext(Dispatchers.IO) {
         val base = url.trim().trimEnd('/') + "/api/v1/"
@@ -88,10 +89,9 @@ internal suspend fun login(
         require(api(base + "info").jsonObject.text("api") == "1")
         val auth =
             api(
-                    base + (if (register) "auth/register" else "auth/login"),
+                    base + "auth/login",
                     body =
                         buildJsonObject {
-                            put("token", invite)
                             put("username", name)
                             put("password", pass)
                             put("deviceId", device)
@@ -138,16 +138,20 @@ internal suspend fun login(
         } finally {
             repo.db.close()
         }
-        val req =
-            PeriodicWorkRequestBuilder<SyncWorker>(15, TimeUnit.MINUTES)
-                .setConstraints(
-                    Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
-                )
-                .build()
-        WorkManager.getInstance(c)
-            .enqueueUniquePeriodicWork("nordo", ExistingPeriodicWorkPolicy.UPDATE, req)
+        scheduleSync(c)
         ws
     }
+
+private fun scheduleSync(c: Context) {
+    val req =
+        PeriodicWorkRequestBuilder<SyncWorker>(15, TimeUnit.MINUTES)
+            .setConstraints(
+                Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+            )
+            .build()
+    WorkManager.getInstance(c)
+        .enqueueUniquePeriodicWork("nordo", ExistingPeriodicWorkPolicy.UPDATE, req)
+}
 
 suspend fun Repo.sync() =
     withContext(Dispatchers.IO) {
@@ -288,6 +292,7 @@ class SyncWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c, p) {
 }
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 fun Connection(
     repo: Repo,
     close: () -> Unit,
@@ -295,10 +300,15 @@ fun Connection(
     dynamic: Boolean,
     setDynamic: (Boolean) -> Unit,
 ) {
-    var url by remember { mutableStateOf("https://") }
-    var name by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var register by remember { mutableStateOf(false) }
+    val prefs = repo.context.getSharedPreferences("workspaces", 0)
+    val localMode = repo.workspace == "local"
+    val paused = prefs.getString("paused", null)?.takeIf { prefs.contains(it) }
+    var signingIn by remember { mutableStateOf(false) }
+    fun pauseAccount() {
+        prefs.edit().putString("paused", repo.workspace).apply()
+        WorkManager.getInstance(repo.context).cancelUniqueWork("nordo")
+        switch("local")
+    }
     var invite by remember { mutableStateOf("") }
     var message by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
@@ -315,68 +325,127 @@ fun Connection(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    stringResource(R.string.appearance),
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                FilterChip(
-                    dynamic,
-                    { setDynamic(!dynamic) },
-                    { Text(stringResource(R.string.dynamic)) },
-                )
-                HorizontalDivider()
-                Text(
                     stringResource(R.string.account_sync),
                     style = MaterialTheme.typography.titleMedium,
                 )
                 if (message != 0)
                     Text(stringResource(message), color = MaterialTheme.colorScheme.primary)
-                if (last.isNotBlank()) Text(stringResource(R.string.last_sync) + " · " + last)
-                TextButton({
-                    scope.launch {
-                        message =
-                            try {
-                                withContext(Dispatchers.IO) {
-                                    api(url.trimEnd('/') + "/api/v1/info")
-                                }
-                                R.string.connection_ok
-                            } catch (_: Exception) {
-                                R.string.failed
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val account = if (localMode) paused else repo.workspace
+                        if (localMode) Text(stringResource(R.string.local))
+                        if (account != null) {
+                            Text(
+                                prefs.getString("$account-name", null).orEmpty(),
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Text(
+                                prefs
+                                    .getString("$account-url", null)
+                                    .orEmpty()
+                                    .removeSuffix("/api/v1/"),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                        if (localMode)
+                            Button(
+                                {
+                                    if (paused == null) signingIn = true
+                                    else {
+                                        scheduleSync(repo.context)
+                                        switch(paused)
+                                    }
+                                },
+                                Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    stringResource(
+                                        if (paused == null) R.string.login
+                                        else R.string.resume_account
+                                    )
+                                )
                             }
+                        else {
+                            if (last.isNotBlank()) {
+                                val time = runCatching {
+                                    java.text.DateFormat.getDateTimeInstance(
+                                            java.text.DateFormat.MEDIUM,
+                                            java.text.DateFormat.SHORT,
+                                        )
+                                        .format(java.util.Date.from(java.time.Instant.parse(last)))
+                                }
+                                    .getOrDefault(last)
+                                Text(
+                                    stringResource(R.string.last_sync) + " · " + time,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilledTonalButton({
+                                    scope.launch {
+                                        message =
+                                            try {
+                                                repo.sync()
+                                                last = repo.store.meta("lastSync").orEmpty()
+                                                R.string.synced
+                                            } catch (_: Exception) {
+                                                R.string.failed
+                                            }
+                                    }
+                                }) {
+                                    Text(stringResource(R.string.sync_now))
+                                }
+                                TextButton({
+                                    scope.launch {
+                                        try {
+                                            repo.sync()
+                                            require(repo.store.pending().isEmpty())
+                                            repo.remote("auth/logout", buildJsonObject {})
+                                            WorkManager.getInstance(repo.context)
+                                                .cancelUniqueWork("nordo")
+                                            repo.context
+                                                .getSharedPreferences("workspaces", 0)
+                                                .edit()
+                                                .remove(repo.workspace + "-name")
+                                                .remove("paused")
+                                                .remove(repo.workspace)
+                                                .apply()
+                                            switch("local")
+                                        } catch (_: Exception) {
+                                            message = R.string.failed
+                                        }
+                                    }
+                                }) {
+                                    Text(
+                                        stringResource(R.string.logout),
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            }
+                        }
                     }
-                }) {
-                    Text(stringResource(R.string.test_connection))
                 }
-                OutlinedTextField(
-                    url,
-                    { url = it },
-                    Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    label = { Text(stringResource(R.string.server)) },
+                HorizontalDivider()
+                Text(
+                    stringResource(R.string.appearance),
+                    style = MaterialTheme.typography.titleMedium,
                 )
-                OutlinedTextField(
-                    name,
-                    { name = it },
-                    Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    label = { Text(stringResource(R.string.username)) },
+                ListItem(
+                    headlineContent = { Text(stringResource(R.string.dynamic)) },
+                    trailingContent = { Switch(dynamic, null) },
+                    modifier =
+                        Modifier.toggleable(
+                            dynamic,
+                            role = androidx.compose.ui.semantics.Role.Switch,
+                            onValueChange = setDynamic,
+                        ),
                 )
-                OutlinedTextField(
-                    password,
-                    { password = it },
-                    Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    label = { Text(stringResource(R.string.password)) },
-                    visualTransformation = PasswordVisualTransformation(),
-                )
-                TextButton({ register = !register }) {
-                    Text(stringResource(if (register) R.string.login else R.string.register))
-                }
-                if (register)
-                    OutlinedTextField(
-                        invite,
-                        { invite = it },
-                        label = { Text(stringResource(R.string.token)) },
-                    )
                 HorizontalDivider()
                 Text(
                     stringResource(R.string.data_settings),
@@ -450,7 +519,7 @@ fun Connection(
                                 } finally {
                                     local.db.close()
                                 }
-                                switch("local")
+                                pauseAccount()
                             } catch (_: Exception) {
                                 message = R.string.failed
                             }
@@ -459,42 +528,7 @@ fun Connection(
                         Text(stringResource(R.string.keep_local))
                     }
                     TextButton({
-                        scope.launch {
-                            try {
-                                repo.sync()
-                                require(repo.store.pending().isEmpty())
-                                repo.remote("auth/logout", buildJsonObject {})
-                                WorkManager.getInstance(repo.context).cancelUniqueWork("nordo")
-                                repo.context
-                                    .getSharedPreferences("workspaces", 0)
-                                    .edit()
-                                    .remove(repo.workspace + "-name")
-                                    .remove(repo.workspace)
-                                    .apply()
-                                switch("local")
-                            } catch (_: Exception) {
-                                message = R.string.failed
-                            }
-                        }
-                    }) {
-                        Text(stringResource(R.string.logout))
-                    }
-                    TextButton({
-                        scope.launch {
-                            message =
-                                try {
-                                    repo.sync()
-                                    R.string.synced
-                                } catch (_: Exception) {
-                                    R.string.failed
-                                }
-                        }
-                    }) {
-                        Text(stringResource(R.string.sync_now))
-                    }
-                    TextButton({
-                        WorkManager.getInstance(repo.context).cancelUniqueWork("nordo")
-                        switch("local")
+                        pauseAccount()
                     }) {
                         Text(stringResource(R.string.local))
                     }
@@ -526,26 +560,124 @@ fun Connection(
                 )
             }
         },
-        confirmButton = {
-            Button(
-                {
-                    scope.launch {
-                        message = R.string.syncing
-                        try {
-                            switch(login(repo.context, url, name, password, register, invite))
-                            close()
-                        } catch (_: Exception) {
-                            message = R.string.failed
-                        }
-                    }
-                },
-                enabled = message != R.string.syncing,
-            ) {
-                Text(stringResource(if (register) R.string.register else R.string.login))
-            }
-        },
+        confirmButton = {},
         dismissButton = { TextButton(close) { Text(stringResource(R.string.close)) } },
     )
+    if (signingIn && localMode && paused == null) {
+        var url by remember { mutableStateOf(prefs.getString("loginUrl", "https://").orEmpty()) }
+        var name by remember { mutableStateOf(prefs.getString("loginName", "").orEmpty()) }
+        var password by remember { mutableStateOf("") }
+        var status by remember { mutableIntStateOf(0) }
+        val busy = status == R.string.syncing
+        DisposableEffect(Unit) {
+            onDispose {
+                prefs.edit().putString("loginUrl", url).putString("loginName", name).apply()
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { if (!busy) signingIn = false },
+            title = { Text(stringResource(R.string.login)) },
+            text = {
+                Column(
+                    Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        url,
+                        {
+                            url = it
+                            status = 0
+                        },
+                        Modifier.fillMaxWidth(),
+                        enabled = !busy,
+                        singleLine = true,
+                        keyboardOptions =
+                            KeyboardOptions(
+                                keyboardType = KeyboardType.Uri,
+                                autoCorrectEnabled = false,
+                            ),
+                        label = { Text(stringResource(R.string.server)) },
+                    )
+                    TextButton(
+                        enabled = !busy,
+                        onClick = {
+                            scope.launch {
+                                status = R.string.syncing
+                                status =
+                                    try {
+                                        withContext(Dispatchers.IO) {
+                                            api(url.trim().trimEnd('/') + "/api/v1/info")
+                                        }
+                                        R.string.connection_ok
+                                    } catch (_: Exception) {
+                                        R.string.failed
+                                    }
+                            }
+                        },
+                    ) {
+                        Text(stringResource(R.string.test_connection))
+                    }
+                    OutlinedTextField(
+                        name,
+                        { name = it },
+                        Modifier.fillMaxWidth(),
+                        enabled = !busy,
+                        singleLine = true,
+                        keyboardOptions =
+                            KeyboardOptions(
+                                keyboardType = KeyboardType.Text,
+                                autoCorrectEnabled = false,
+                            ),
+                        label = { Text(stringResource(R.string.username)) },
+                    )
+                    OutlinedTextField(
+                        password,
+                        { password = it },
+                        Modifier.fillMaxWidth(),
+                        enabled = !busy,
+                        singleLine = true,
+                        keyboardOptions =
+                            KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                autoCorrectEnabled = false,
+                            ),
+                        label = { Text(stringResource(R.string.password)) },
+                        visualTransformation = PasswordVisualTransformation(),
+                    )
+                    if (status != 0)
+                        Text(
+                            stringResource(status),
+                            color =
+                                if (status == R.string.failed) MaterialTheme.colorScheme.error
+                                else MaterialTheme.colorScheme.primary,
+                        )
+                }
+            },
+            dismissButton = {
+                TextButton({ signingIn = false }, enabled = !busy) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+            confirmButton = {
+                Button(
+                    {
+                        status = R.string.syncing
+                        scope.launch {
+                            try {
+                                switch(login(repo.context, url, name, password))
+                            } catch (_: Exception) {
+                                status = R.string.failed
+                            }
+                        }
+                    },
+                    enabled =
+                        !busy && url.isNotBlank() && name.isNotBlank() && password.isNotEmpty(),
+                ) {
+                    Text(stringResource(R.string.login))
+                }
+            },
+        )
+    }
 }
 
 private fun Repo.credentials(): Pair<String, String> {

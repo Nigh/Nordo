@@ -80,6 +80,20 @@ test("setup, persist, reload offline, reconnect and logout", async ({
   ).toEqual([]);
   await page.getByRole("button", { name: "Lists" }).click();
   await page.getByText("Alex").click();
+  const panel = page.locator("aside");
+  await expect(panel.getByRole("switch")).toBeVisible();
+  await panel.getByText("Change password").click();
+  await expect(page.getByRole("dialog").locator("input")).toHaveAttribute(
+    "type",
+    "password",
+  );
+  await page.keyboard.press("Escape");
+  await panel.getByRole("switch").click();
+  await expect(panel.getByRole("switch")).toBeChecked();
+  expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await panel.getByRole("switch").click();
   const hooks = page
     .locator("details")
     .filter({ has: page.getByText("Webhook", { exact: true }) });
@@ -89,6 +103,11 @@ test("setup, persist, reload offline, reconnect and logout", async ({
     .selectOption({ label: "Inbox" });
   await hooks.getByText("Create webhook").click();
   await expect(hooks.getByText("Rotate token")).toBeVisible();
+  await hooks.getByText("Rotate token").click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(hooks).toBeVisible();
   const token = await hooks.locator("code").last().innerText();
   const receive = () =>
     context.request.post("/api/v1/webhooks/tasks", {

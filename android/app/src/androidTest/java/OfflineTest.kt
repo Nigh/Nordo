@@ -52,8 +52,7 @@ class ConnectedTest {
                     super.getSharedPreferences(if (name == "workspaces") prefsName else name, mode)
             }
         runBlocking {
-            suspend fun signIn() =
-                login(context, base!!, "tester", args.getString("pass")!!, false, "")
+            suspend fun signIn() = login(context, base!!, "tester", args.getString("pass")!!)
             val local = Repo(context)
             local.init()
             val draft =
@@ -110,8 +109,6 @@ class CrossDeviceTest {
                     base,
                     "tester",
                     args.getString("pass")!!,
-                    false,
-                    "",
                 )
             val repo = Repo(context, ws)
             try {
@@ -238,5 +235,36 @@ class VolumeTest {
             )
         }
         db.close()
+    }
+}
+
+class LoginDialogTest {
+    @get:org.junit.Rule val ui = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun reopenWithoutPassword() {
+        fun label(id: Int) = ui.activity.getString(id)
+        ui.onNodeWithContentDescription(label(R.string.menu)).performClick()
+        ui.onNodeWithContentDescription(label(R.string.settings)).performClick()
+        ui.onNodeWithText(label(R.string.server)).assertDoesNotExist()
+        fun open() {
+            ui.onNodeWithText(label(R.string.login)).performClick()
+            ui.onNodeWithText(label(R.string.register)).assertDoesNotExist()
+        }
+        open()
+        ui.onNodeWithText(label(R.string.server)).performTextReplacement("https://example.test")
+        ui.onNodeWithText(label(R.string.username)).performTextReplacement("example")
+        ui.onNodeWithText(label(R.string.password)).performTextInput("temporary")
+        ui.onNodeWithText(label(R.string.cancel)).performClick()
+        open()
+        ui.onNodeWithText("https://example.test").assertExists()
+        ui.onNodeWithText("example").assertExists()
+        ui.onNode(
+                hasText(label(R.string.login)) and
+                    hasClickAction() and
+                    hasAnyAncestor(isDialog()) and
+                    !isEnabled()
+            )
+            .assertExists()
     }
 }

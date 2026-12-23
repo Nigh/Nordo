@@ -341,26 +341,10 @@ fun Home(
         gesturesEnabled = drawer.isOpen,
         drawerContent = {
             ModalDrawerSheet {
-                Row(
-                    Modifier.fillMaxWidth().padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                LazyColumn(
+                    Modifier.weight(1f).padding(horizontal = 10.dp),
+                    verticalArrangement = Arrangement.Bottom,
                 ) {
-                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary) {
-                        Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
-                            Text(account.take(1).uppercase(), fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    Column(
-                        Modifier.weight(1f).padding(horizontal = 12.dp).clickable {
-                            settings = true
-                        }
-                    ) {
-                        Text(account, style = MaterialTheme.typography.titleMedium)
-                        Text("Nordo", style = MaterialTheme.typography.bodySmall)
-                    }
-                    Tool("⚙", R.string.settings) { settings = true }
-                }
-                LazyColumn(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                     itemsIndexed(smart + R.string.suggestions) { i, v ->
                         NavigationDrawerItem(
                             { Text(stringResource(v)) },
@@ -422,6 +406,29 @@ fun Home(
                 ) {
                     Text("＋   " + stringResource(R.string.new_list))
                 }
+                Row(
+                    Modifier.fillMaxWidth().padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        onClick = { settings = true },
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary,
+                    ) {
+                        Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                            Text(account.take(1).uppercase(), fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Column(
+                        Modifier.weight(1f).padding(horizontal = 12.dp).clickable {
+                            settings = true
+                        }
+                    ) {
+                        Text(account, style = MaterialTheme.typography.titleMedium)
+                        Text("Nordo", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Tool("⚙", R.string.settings) { settings = true }
+                }
             }
         },
     ) {
@@ -434,7 +441,6 @@ fun Home(
             ) { padding ->
                 Column(Modifier.padding(padding).imePadding().padding(horizontal = 14.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Tool("☰", R.string.menu) { scope.launch { drawer.open() } }
                         Spacer(Modifier.weight(1f))
                         if (day)
                             Tool("✧", R.string.suggestions) {
@@ -510,86 +516,98 @@ fun Home(
                         }
                     val completed = rows.filter { it.completed }
                     val active = rows.filterNot { it.completed }
+                    val taskList = rememberLazyListState()
+                    var added by remember { mutableStateOf<String?>(null) }
+                    LaunchedEffect(added, active) {
+                        val id = added ?: return@LaunchedEffect
+                        val index = active.indexOfFirst { it.id == id }
+                        if (index >= 0) {
+                            taskList.scrollToItem(index)
+                            added = null
+                        }
+                    }
                     val onlyDone = selected == null && view == R.string.completed && query.isEmpty()
-                    LazyColumn(
-                        Modifier.weight(1f).fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        if (rows.isEmpty())
-                            item {
-                                Box(
-                                    Modifier.fillMaxWidth().padding(top = 64.dp),
-                                    contentAlignment = Alignment.Center,
+                    if (rows.isEmpty()) {
+                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                            Box(
+                                Modifier.fillMaxWidth().padding(top = 64.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = Color.Black.copy(alpha = .24f),
+                                    contentColor = Color.White,
                                 ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = Color.Black.copy(alpha = .24f),
-                                        contentColor = Color.White,
+                                    Column(
+                                        Modifier.padding(24.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
                                     ) {
-                                        Column(
-                                            Modifier.padding(24.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                        ) {
-                                            Text(if (day) "☀" else "✓", fontSize = 36.sp)
-                                            Text(
-                                                stringResource(R.string.empty),
-                                                Modifier.padding(top = 8.dp),
-                                            )
-                                            if (day)
-                                                TextButton({ view = R.string.suggestions }) {
-                                                    Text(
-                                                        stringResource(R.string.suggestions),
-                                                        color = Color.White,
-                                                    )
-                                                }
-                                        }
+                                        Text(if (day) "☀" else "✓", fontSize = 36.sp)
+                                        Text(
+                                            stringResource(R.string.empty),
+                                            Modifier.padding(top = 8.dp),
+                                        )
+                                        if (day)
+                                            TextButton({ view = R.string.suggestions }) {
+                                                Text(
+                                                    stringResource(R.string.suggestions),
+                                                    color = Color.White,
+                                                )
+                                            }
                                     }
                                 }
                             }
-                        fun cards(items: List<Item>) {
-                            items(items, key = { it.id }) { t ->
-                                TaskCard(
-                                    t,
-                                    selecting,
-                                    t.id in chosen,
-                                    today,
-                                    { if (selecting) select(t.id) else edit = t },
-                                    {
-                                        selecting = true
-                                        select(t.id)
-                                    },
-                                ) { updated, op ->
-                                    write(updated, op, t)
-                                }
-                            }
                         }
-                        cards(active)
-                        if (completed.isNotEmpty() && !onlyDone)
-                            item {
-                                TextButton(
-                                    { expanded = !expanded },
-                                    colors =
-                                        ButtonDefaults.textButtonColors(
-                                            containerColor = Color.Black.copy(alpha = .32f),
-                                            contentColor = Color.White,
-                                        ),
-                                ) {
-                                    Text(
-                                        (if (expanded) "⌄  " else "›  ") +
-                                            stringResource(R.string.completed) +
-                                            "  " +
-                                            completed.size
-                                    )
+                    } else
+                        LazyColumn(
+                            Modifier.weight(1f).fillMaxWidth(),
+                            state = taskList,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            fun cards(items: List<Item>) {
+                                items(items, key = { it.id }) { t ->
+                                    TaskCard(
+                                        t,
+                                        selecting,
+                                        t.id in chosen,
+                                        today,
+                                        { if (selecting) select(t.id) else edit = t },
+                                        {
+                                            selecting = true
+                                            select(t.id)
+                                        },
+                                    ) { updated, op ->
+                                        write(updated, op, t)
+                                    }
                                 }
                             }
-                        if (expanded || onlyDone || query.isNotBlank()) cards(completed)
-                        if (tasks.size == max)
-                            item {
-                                TextButton({ limit += 100 }) {
-                                    Text(stringResource(R.string.more), color = Color.White)
+                            cards(active)
+                            if (completed.isNotEmpty() && !onlyDone)
+                                item {
+                                    TextButton(
+                                        { expanded = !expanded },
+                                        colors =
+                                            ButtonDefaults.textButtonColors(
+                                                containerColor = Color.Black.copy(alpha = .32f),
+                                                contentColor = Color.White,
+                                            ),
+                                    ) {
+                                        Text(
+                                            (if (expanded) "⌄  " else "›  ") +
+                                                stringResource(R.string.completed) +
+                                                "  " +
+                                                completed.size
+                                        )
+                                    }
                                 }
-                            }
-                    }
+                            if (expanded || onlyDone || query.isNotBlank()) cards(completed)
+                            if (tasks.size == max)
+                                item {
+                                    TextButton({ limit += 100 }) {
+                                        Text(stringResource(R.string.more), color = Color.White)
+                                    }
+                                }
+                        }
                     fun draft() =
                         Item(
                             title = title.trim(),
@@ -599,42 +617,47 @@ fun Home(
                         )
                     fun submit() {
                         if (title.isBlank() || inbox == null) return
-                        write(draft())
+                        val task = draft()
+                        added = task.id
+                        write(task)
                         title = ""
                         if (selected == null && view !in listOf(R.string.day, R.string.important))
                             view = R.string.all_tasks
                     }
-                    Surface(
-                        Modifier.fillMaxWidth().padding(vertical = 10.dp),
-                        shape = RoundedCornerShape(10.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                { submit() },
-                                enabled = title.isNotBlank() && inbox != null,
-                            ) {
-                                Text("+", fontSize = 26.sp)
-                            }
-                            TextField(
-                                title,
-                                { title = it },
-                                Modifier.weight(1f).focusRequester(focus),
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                                keyboardActions = KeyboardActions(onDone = { submit() }),
-                                placeholder = { Text(stringResource(R.string.add)) },
-                                singleLine = true,
-                                colors =
-                                    TextFieldDefaults.colors(
-                                        focusedContainerColor = Color.Transparent,
-                                        unfocusedContainerColor = Color.Transparent,
-                                        focusedIndicatorColor = Color.Transparent,
-                                        unfocusedIndicatorColor = Color.Transparent,
-                                    ),
-                            )
-                            if (inbox != null)
-                                Tool("calendar", R.string.task_details) {
-                                    edit = draft().also { draftId = it.id }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Tool("☰", R.string.menu) { scope.launch { drawer.open() } }
+                        Surface(
+                            Modifier.weight(1f).padding(vertical = 10.dp),
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    { submit() },
+                                    enabled = title.isNotBlank() && inbox != null,
+                                ) {
+                                    Text("+", fontSize = 26.sp)
                                 }
+                                TextField(
+                                    title,
+                                    { title = it },
+                                    Modifier.weight(1f).focusRequester(focus),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                    keyboardActions = KeyboardActions(onDone = { submit() }),
+                                    placeholder = { Text(stringResource(R.string.add)) },
+                                    singleLine = true,
+                                    colors =
+                                        TextFieldDefaults.colors(
+                                            focusedContainerColor = Color.Transparent,
+                                            unfocusedContainerColor = Color.Transparent,
+                                            focusedIndicatorColor = Color.Transparent,
+                                            unfocusedIndicatorColor = Color.Transparent,
+                                        ),
+                                )
+                                if (inbox != null)
+                                    Tool("calendar", R.string.task_details) {
+                                        edit = draft().also { draftId = it.id }
+                                    }
+                            }
                         }
                     }
                 }

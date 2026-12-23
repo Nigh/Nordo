@@ -113,3 +113,4 @@ account_sync|Account and sync|账号与同步
 data_settings|Import and export|导入与导出
 notifications|Notifications|通知
 about_nordo|About Nordo|关于 Nordo
+resume_account|Resume account|返回原账号

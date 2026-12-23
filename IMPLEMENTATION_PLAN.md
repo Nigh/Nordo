@@ -2154,3 +2154,11 @@ docs/
 - OpenAPI 校验、make test、make build、Go race 通过。服务端测试覆盖权限撤销、入站幂等、令牌轮换、HTTPS 测试接收端、重启、重试、提醒、逾期、完成与重新打开、恢复后停用、导入去重。Web 15 项 Vitest 通过。Playwright 默认浏览器版本缺失，改用系统 Chrome 后离线及 Webhook 创建与停用链路通过。
 - scripts/android 环境 Debug 和测试 APK 构建成功，lint 0 errors、53 warnings。scripts/device-test 的 OfflineTest、NativeTest、VolumeTest、ConnectedTest 通过，含左滑撤销、来源隔离、连续登录和不同 ID 重复任务。Chrome 与 Android 跨端回归通过。
 - 本轮未验证真实第三方公网接收端、不同厂商真机、TalkBack 和正式签名。
+
+### 2026-12-23 设置与单手操作
+
+- Android 将清单入口移到快捷添加栏，抽屉底部固定头像和设置。账号区集中同步、退出和返回原账号。移除 Android 注册入口，登录弹窗只记住地址和用户名，URI 输入关闭自动纠错。服务端接口和共享数据格式未变。
+- Web 设置按账号、外观、数据、集成和管理分组。统一控件样式，用站内对话框处理确认、密码、邀请权限、令牌和备份结果。保留系统文件选择与 PWA 安装流程。
+- 模拟器复跑时，键盘遮挡长清单末尾的新任务，随后发现页面重建时空态占位会重置滚动位置。已让快捷添加定位到已加载的新任务，将空态移出列表。保留原离线测试断言，复跑通过。
+- make test 通过，含 Web 15 项单测、Android 单测和 lint（0 errors、55 warnings）。系统 Chrome 运行 make test-e2e 通过，检查了窄屏、明暗主题、密码遮罩、Esc 取消和令牌有效性。调试 APK 和测试 APK 构建通过，API 35 模拟器 scripts/device-test 的 OfflineTest、LoginDialogTest、NativeTest、VolumeTest、ConnectedTest 均通过。
+- 未验证实体设备、TalkBack、其他浏览器和完整的暂停账号再恢复流程。

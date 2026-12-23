@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ask } from "./ActionDialog.svelte";
   import { api, type User } from "./data";
   import type strings from "./strings.json";
   let {
@@ -31,14 +32,14 @@
       .items;
   }
   async function member(id: string, role: string) {
-    if (!role && !confirm(tr("confirm"))) return;
+    if (!role && !(await ask(tr("confirm")))) return;
     await api("member", { listId: list, userId: id, role }, user.ID);
     await refresh();
     if (id === user.ID) close();
     else members = await entries("members", { listId: list });
   }
   async function password(id?: string) {
-    const password = prompt(tr("password"));
+    const password = await ask(tr("password"), "password");
     if (!password) return;
     await api(
       id ? "admin/reset" : "auth/password",
