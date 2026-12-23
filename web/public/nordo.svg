@@ -1,5 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
- <rect width="128" height="128" fill="#17685e" rx="26"/>
- <path d="M32 92V36L70 86L99 39" stroke="#fff" stroke-width="13" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
- <circle cx="97" cy="88" r="8" fill="#b7edb9"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-12 -19 1280 1280" width="1024" height="1024">
+<title>Nordo</title>
+<defs>
+<linearGradient id="back" gradientUnits="userSpaceOnUse" x1="116" y1="785" x2="294" y2="586">
+<stop stop-color="#ff79b3"/><stop offset=".5" stop-color="#f45099"/><stop offset="1" stop-color="#a40758"/>
+</linearGradient>
+<linearGradient id="front" gradientUnits="userSpaceOnUse" x1="319" y1="441" x2="581" y2="972">
+<stop stop-color="#ff7ab6"/><stop offset=".48" stop-color="#fa4397"/><stop offset=".8" stop-color="#ed1e84"/><stop offset="1" stop-color="#a50055"/>
+</linearGradient>
+<linearGradient id="tick" gradientUnits="userSpaceOnUse" x1="596" y1="1025" x2="1095" y2="218">
+<stop stop-color="#006ce7"/><stop offset=".27" stop-color="#409ffd"/><stop offset="1" stop-color="#88d9fc"/>
+</linearGradient>
+</defs>
+<path fill="url(#back)" d="M185 501L33 833C20 862 37 886 67 886H170Q210 886 228 850L329 645L240 476Q205 459 185 501Z"/>
+<path fill="url(#front)" d="M185 501Q210 441 252 441H422Q460 441 481 476L681 822L571 1000L511 971L234 500C223 481 196 482 185 501Z"/>
+<path fill="url(#tick)" d="M511 971C523 990 548 989 561 968L995 260Q1021 218 1067 218H1177C1217 218 1238 255 1218 289L790 992Q770 1025 732 1025H583Q545 1025 523 991Z"/>
 </svg>
