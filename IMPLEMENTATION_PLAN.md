@@ -2162,3 +2162,8 @@ docs/
 - 模拟器复跑时，键盘遮挡长清单末尾的新任务，随后发现页面重建时空态占位会重置滚动位置。已让快捷添加定位到已加载的新任务，将空态移出列表。保留原离线测试断言，复跑通过。
 - make test 通过，含 Web 15 项单测、Android 单测和 lint（0 errors、55 warnings）。系统 Chrome 运行 make test-e2e 通过，检查了窄屏、明暗主题、密码遮罩、Esc 取消和令牌有效性。调试 APK 和测试 APK 构建通过，API 35 模拟器 scripts/device-test 的 OfflineTest、LoginDialogTest、NativeTest、VolumeTest、ConnectedTest 均通过。
 - 未验证实体设备、TalkBack、其他浏览器和完整的暂停账号再恢复流程。
+
+### 2026-12-23 Logo 更新
+- docs/logo 保存原始 SVG 和 PNG，哈希与源文件一致。替换 Web、PWA 和 Android 自适应图标，检查可裁剪图标的图形均在安全圆内。
+- 本地构建 linux/amd64 镜像并通过原 Compose 服务更新，镜像 ID 前缀 5ec3ce0d3e0c。容器健康，公网健康检查通过，四个线上图标与本地哈希一致。
+- make android-debug 和 APK 签名校验通过。因签名变更，按要求卸载后在 23049RAD8C 安装，APK 哈希一致。首次隐式启动未解析到入口，随后入口解析和 MainActivity 冷启动成功。未跑全量回归。

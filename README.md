@@ -1,4 +1,4 @@
-# Nordo
+# <img src="docs/logo/Nordo.svg" width="48" height="48" alt=""> Nordo
 
 **To do, or not to do.** · [简体中文](README.zh-CN.md)
 
@@ -25,7 +25,7 @@ Build with Docker using [Nigh/android-dev-docker](https://github.com/Nigh/androi
 make android-debug
 ```
 
-Copy `dist/nordo-debug.apk` to your Android 8+ device and open it to install. This is a development build. Keep your signing key for future upgrades. An unsigned release APK needs signing before installation. [Android guide](docs/ANDROID.md)
+Copy `dist/nordo-debug.apk` to your Android 8+ device and open it to install. This is a development build. Use the same signing key for updates. If the key changes, sync or export your tasks before uninstalling the old build. Uninstalling clears local data. An unsigned release APK needs signing before installation. [Android guide](docs/ANDROID.md)
 
 ## Self-host
 

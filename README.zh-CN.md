@@ -1,4 +1,4 @@
-# Nordo
+# <img src="docs/logo/Nordo.svg" width="48" height="48" alt=""> Nordo
 
 **To do, or not to do.** · [English](README.md)
 
@@ -19,7 +19,7 @@ Nordo 是一款离线优先的任务管理应用。Android 安装后可以直接
 
 ## 安装与部署
 
-使用 Docker 执行 `make android-debug`，将 `dist/nordo-debug.apk` 复制到 Android 8.0 以上设备安装。调试签名只适合开发测试，正式版本需要自行签名。参阅 [Android](docs/ANDROID.md)。
+使用 Docker 执行 `make android-debug`，将 `dist/nordo-debug.apk` 复制到 Android 8.0 以上设备安装。调试签名只适合开发测试，正式版本需要自行签名。覆盖安装需要沿用原签名密钥。如果密钥已更换，请先同步或导出任务，卸载旧版会清除本地数据。参阅 [Android](docs/ANDROID.md)。
 
 尚未发布远程镜像时，从源码启动：
 
