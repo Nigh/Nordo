@@ -30,6 +30,9 @@ func save(tx *sql.Tx, b M, fields map[string]int, private string) {
 			fields[k] = rev
 		}
 	}
+	if b["entityType"] == "task" {
+		taskEvents(tx, b)
+	}
 	body := enc(b)
 	exec(tx, "insert into entities values(?,?,?,?,?,?,?) on conflict(id) do update set list=excluded.list,body=excluded.body,fields=excluded.fields,revision=excluded.revision", b["id"], b["listId"], b["entityType"], private, body, enc(fields), rev)
 	exec(tx, "insert into changes values(?,?,?,?,?,unixepoch())", rev, b["id"], b["listId"], private, body)

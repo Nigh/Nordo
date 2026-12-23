@@ -95,8 +95,8 @@ class TasksWidget : GlanceAppWidget() {
                     else it.listId == list.id)
             }
 
-            val style = TextStyle(color = ColorProvider(Color(0xff164e47)))
-            Column(GlanceModifier.fillMaxSize().background(Color(0xfff3faf7)).padding(12.dp)) {
+            val style = TextStyle(color = ColorProvider(Color(0xff244982)))
+            Column(GlanceModifier.fillMaxSize().background(Color(0xffedf3ff)).padding(12.dp)) {
                 Row(GlanceModifier.fillMaxWidth()) {
                     Text(
                         title,
@@ -120,7 +120,10 @@ class TasksWidget : GlanceAppWidget() {
                 }
                 visible.take(6).forEach { t ->
                     Text(
-                        "○   " + t.title,
+                        "○   " +
+                            t.title +
+                            (if (t.important) "  ★" else "") +
+                            (t.dueDate?.let { "  ·  $it" } ?: ""),
                         GlanceModifier.fillMaxWidth()
                             .clickable(
                                 actionRunCallback<CompleteItem>(

@@ -24,3 +24,5 @@ spec
 **/.env*
 **/test-results
 **/*.db*
+
+**/webhook.key

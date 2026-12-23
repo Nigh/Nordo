@@ -170,6 +170,14 @@ interface Store {
     @Query("SELECT * FROM items WHERE deletedAt IS NULL ORDER BY sortKey,id")
     suspend fun all(): List<Item>
 
+    @Query(
+        """SELECT i.* FROM items i JOIN items l ON l.id=i.listId
+             WHERE i.deletedAt IS NULL AND l.deletedAt IS NULL AND l.entityType='list'
+             AND NOT EXISTS (SELECT 1 FROM meta WHERE name IN ('source/'||i.id,'source/'||l.id) AND value!=:workspace)
+             ORDER BY i.sortKey,i.id"""
+    )
+    suspend fun forLogin(workspace: String): List<Item>
+
     @Query("SELECT * FROM items WHERE id=:id") suspend fun get(id: String): Item?
 
     @Query(
@@ -390,7 +398,9 @@ class Repo(val context: Context, val workspace: String = "local") {
             }
         }
         if (op == "complete" || op == "delete" || input.reminder == null)
-            context.getSystemService(android.app.NotificationManager::class.java).cancel(input.id, 1)
+            context
+                .getSystemService(android.app.NotificationManager::class.java)
+                .cancel(input.id, 1)
         Alarm.schedule(context, this)
         if (Alarm.active(context) == workspace) refreshWidgets(context)
     }

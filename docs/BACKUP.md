@@ -19,3 +19,5 @@ docker compose up -d
 ```
 
 The CLI refuses restoration while another service holds the lock. It checks the backup, makes a rollback copy, restores business tables transactionally, expires sessions and invitations and rotates the history epoch. Sign in again, verify list counts, review conflicts and confirm that clients have refreshed. Keep local exports before restoring an older backup. Changes made after the backup can be absent from the restored server.
+
+Back up the outbound webhook key from the data directory (webhook.key) separately with restricted access. Database restore disables all webhooks and discards pending deliveries. Review destinations and rotate tokens before enabling them again, especially if the key was lost or a token was revoked after the backup. Inbound tokens are stored as digests.

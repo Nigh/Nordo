@@ -2143,3 +2143,14 @@ docs/
 - Phase 5 E01–03 覆盖 API 35 离线创建、重启保留任务、合并。E04–07 Chrome 与 Android 跨端回归通过。E08–09 Go 重试及过期游标恢复通过。E10–13 Chrome 服务停启、重连、切换账号和撤权通过，Android 另测离线排队。E14–15 Compose 重建和 SQLite 升级通过。E16 在真实服务上恢复备份，Chrome 重新登录后移除旧记录并写入新任务。首次扩展测试因恢复后少一条数据而超时，补充恢复后写入和回读，保留 10004 条原断言后通过。
 - Phase 6–7 实测见 docs/PERFORMANCE.md。Compose 默认从本地源码构建，缺失镜像首次启动及 readyz 已验证。双架构 OCI 与 5 个可分发文件通过 SHA256SUMS。工作流仅本地检查，没有发布。
 - 尚未完整验收。E02 重启跨闹钟触发、E10–13 和 E16 全套 Android 实机链路、低 API 与厂商权限差异、TalkBack、原生 arm64、真实 Graph 授权、正式签名和远程工作流仍未验证。全量 Room 查询超过 100 ms，快照单响应。不能据此宣布完整 DoD。
+
+## Android 改版、自动合并及 Webhook
+
+- 已更新产品契约、OpenAPI、导入规则及 Webhook 样例。
+- 清理 Outlook 邮箱迁移说明及 Email 示例。代码中没有邮件收发或邮箱登录模块。保留默认任务收件箱、邀请码与 Graph 任务迁移工具。
+- Android 登录与注册移除三种处理方式，按首次绑定账号合并，不覆盖单机数据库。登录导入按目标清单、内容、步骤、重复规则、提醒和我的一天比对，记录匹配结果。其他账号保留的本地副本按来源过滤。
+- SQLite 升级到 v3，增加入站令牌、幂等记录、加密的出站凭据、投递队列和重试。Web 设置可创建、轮换、停用、删除、测试和查看记录。恢复备份时停用订阅。详见 spec/webhooks.md。
+- Android 重做导航、我的一天、清单、任务行、快捷添加、详情、设置及小组件。API 35 实测右滑加入我的一天，更新 docs/screenshots 中的清单、我的一天和小组件截图。
+- OpenAPI 校验、make test、make build、Go race 通过。服务端测试覆盖权限撤销、入站幂等、令牌轮换、HTTPS 测试接收端、重启、重试、提醒、逾期、完成与重新打开、恢复后停用、导入去重。Web 15 项 Vitest 通过。Playwright 默认浏览器版本缺失，改用系统 Chrome 后离线及 Webhook 创建与停用链路通过。
+- scripts/android 环境 Debug 和测试 APK 构建成功，lint 0 errors、53 warnings。scripts/device-test 的 OfflineTest、NativeTest、VolumeTest、ConnectedTest 通过，含左滑撤销、来源隔离、连续登录和不同 ID 重复任务。Chrome 与 Android 跨端回归通过。
+- 本轮未验证真实第三方公网接收端、不同厂商真机、TalkBack 和正式签名。

@@ -4,12 +4,13 @@ import android.content.Context
 import android.security.keystore.*
 import android.util.Base64
 import androidx.compose.foundation.*
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
 import androidx.room.withTransaction
 import androidx.work.*
 import java.security.KeyStore
@@ -75,7 +76,6 @@ internal suspend fun login(
     url: String,
     name: String,
     pass: String,
-    mode: Int,
     register: Boolean,
     invite: String,
 ): String =
@@ -105,47 +105,36 @@ internal suspend fun login(
                 crypt.iv + crypt.doFinal(auth.text("token").toByteArray()),
                 Base64.NO_WRAP,
             )
-        prefs.edit().putString(ws, enc).putString("$ws-url", base).commit()
+        check(
+            prefs
+                .edit()
+                .putString(ws, enc)
+                .putString("$ws-url", base)
+                .putString("$ws-name", name.trim())
+                .commit()
+        )
         val repo = Repo(c, ws)
         try {
             repo.store.set(Meta("user", auth.text("id")))
-            if (mode == R.string.merge) {
+            val merge =
+                synchronized(prefs) {
+                    if (!prefs.contains("localOwner")) {
+                        check(prefs.edit().putString("localOwner", ws).commit())
+                    }
+                    prefs.getString("localOwner", null) == ws
+                }
+            if (merge) {
                 val local = Repo(c)
                 try {
-                    val rows = local.store.all().toMutableList()
-                    rows
-                        .filter {
-                            it.entityType == "task" && (it.myDayDate != null || it.reminder != null)
-                        }
-                        .forEach { t ->
-                            rows.add(
-                                Item(
-                                    derived(t.id, auth.text("id")),
-                                    "personal",
-                                    t.listId,
-                                    "personal",
-                                    taskId = t.id,
-                                    reminder = t.reminder,
-                                    myDayDate = t.myDayDate,
-                                )
-                            )
-                        }
-                    val body = json.encodeToJsonElement(Archive(items = rows))
-                    api(base + "import/preview", auth.text("token"), body)
-                    api(base + "import", auth.text("token"), body)
+                    local.init()
+                    val body = json.encodeToJsonElement(Archive(items = local.store.forLogin(ws)))
+                    api(base + "import/preview?mode=login", auth.text("token"), body)
+                    api(base + "import?mode=login", auth.text("token"), body)
                 } finally {
                     local.db.close()
                 }
             }
             repo.sync()
-            if (mode == R.string.replace_data) {
-                val local = Repo(c)
-                try {
-                    local.importLocal(repo.store.all().filter { it.entityType != "personal" }, true)
-                } finally {
-                    local.db.close()
-                }
-            }
         } finally {
             repo.db.close()
         }
@@ -309,24 +298,38 @@ fun Connection(
     var url by remember { mutableStateOf("https://") }
     var name by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var mode by remember { mutableIntStateOf(R.string.separate) }
-    var confirmed by remember { mutableStateOf(false) }
     var register by remember { mutableStateOf(false) }
     var invite by remember { mutableStateOf("") }
     var message by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     var last by remember { mutableStateOf("") }
     LaunchedEffect(repo) { last = repo.store.meta("lastSync") ?: "" }
-    AlertDialog(
+    DetailPage(
         onDismissRequest = close,
         title = { Text(stringResource(R.string.settings)) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    stringResource(R.string.appearance),
+                    style = MaterialTheme.typography.titleMedium,
+                )
                 FilterChip(
                     dynamic,
                     { setDynamic(!dynamic) },
                     { Text(stringResource(R.string.dynamic)) },
                 )
+                HorizontalDivider()
+                Text(
+                    stringResource(R.string.account_sync),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                if (message != 0)
+                    Text(stringResource(message), color = MaterialTheme.colorScheme.primary)
                 if (last.isNotBlank()) Text(stringResource(R.string.last_sync) + " · " + last)
                 TextButton({
                     scope.launch {
@@ -346,16 +349,22 @@ fun Connection(
                 OutlinedTextField(
                     url,
                     { url = it },
+                    Modifier.fillMaxWidth(),
+                    singleLine = true,
                     label = { Text(stringResource(R.string.server)) },
                 )
                 OutlinedTextField(
                     name,
                     { name = it },
+                    Modifier.fillMaxWidth(),
+                    singleLine = true,
                     label = { Text(stringResource(R.string.username)) },
                 )
                 OutlinedTextField(
                     password,
                     { password = it },
+                    Modifier.fillMaxWidth(),
+                    singleLine = true,
                     label = { Text(stringResource(R.string.password)) },
                     visualTransformation = PasswordVisualTransformation(),
                 )
@@ -368,6 +377,11 @@ fun Connection(
                         { invite = it },
                         label = { Text(stringResource(R.string.token)) },
                     )
+                HorizontalDivider()
+                Text(
+                    stringResource(R.string.data_settings),
+                    style = MaterialTheme.typography.titleMedium,
+                )
                 Transfer(repo) { message = it }
                 val rejected by remember { repo.store.rejected() }.collectAsState(emptyList())
                 if (rejected.isNotEmpty()) Text(stringResource(R.string.conflicts))
@@ -402,26 +416,7 @@ fun Connection(
                         Text(stringResource(R.string.apply_local))
                     }
                 }
-                if (repo.workspace == "local") {
-                    listOf(R.string.merge, R.string.separate, R.string.replace_data).forEach {
-                        option ->
-                        FilterChip(
-                            mode == option,
-                            {
-                                mode = option
-                                confirmed = false
-                            },
-                            { Text(stringResource(option)) },
-                        )
-                    }
-                    if (mode == R.string.replace_data)
-                        FilterChip(
-                            confirmed,
-                            { confirmed = !confirmed },
-                            { Text(stringResource(R.string.warning)) },
-                        )
-                }
-                if (message != 0) Text(stringResource(message))
+
                 if (repo.workspace != "local") {
                     OutlinedTextField(
                         invite,
@@ -449,7 +444,8 @@ fun Connection(
                                 try {
                                     local.init()
                                     local.importLocal(
-                                        repo.store.all().filter { it.entityType != "personal" }
+                                        repo.store.all().filter { it.entityType != "personal" },
+                                        repo.workspace,
                                     )
                                 } finally {
                                     local.db.close()
@@ -472,6 +468,7 @@ fun Connection(
                                 repo.context
                                     .getSharedPreferences("workspaces", 0)
                                     .edit()
+                                    .remove(repo.workspace + "-name")
                                     .remove(repo.workspace)
                                     .apply()
                                 switch("local")
@@ -502,6 +499,31 @@ fun Connection(
                         Text(stringResource(R.string.local))
                     }
                 }
+                HorizontalDivider()
+                Text(
+                    stringResource(R.string.notifications),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(stringResource(R.string.alerts))
+                TextButton({
+                    val intent =
+                        android.content
+                            .Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(
+                                android.provider.Settings.EXTRA_APP_PACKAGE,
+                                repo.context.packageName,
+                            )
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    runCatching { repo.context.startActivity(intent) }
+                        .onFailure { message = R.string.failed }
+                }) {
+                    Text(stringResource(R.string.notification_permission))
+                }
+                HorizontalDivider()
+                Text(
+                    stringResource(R.string.about_nordo) + " · " + BuildConfig.VERSION_NAME,
+                    style = MaterialTheme.typography.titleMedium,
+                )
             }
         },
         confirmButton = {
@@ -510,15 +532,14 @@ fun Connection(
                     scope.launch {
                         message = R.string.syncing
                         try {
-                            switch(login(repo.context, url, name, password, mode, register, invite))
+                            switch(login(repo.context, url, name, password, register, invite))
                             close()
                         } catch (_: Exception) {
                             message = R.string.failed
                         }
                     }
                 },
-                enabled =
-                    message != R.string.syncing && (mode != R.string.replace_data || confirmed),
+                enabled = message != R.string.syncing,
             ) {
                 Text(stringResource(if (register) R.string.register else R.string.login))
             }

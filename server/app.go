@@ -28,6 +28,9 @@ import (
 //go:embed schema.sql
 var schema string
 
+//go:embed migrations/003.sql
+var hooksSchema string
+
 type M = map[string]any
 type App struct {
 	DB           *sql.DB
@@ -74,7 +77,7 @@ func Open(dir, origin string) (*App, error) {
 	}
 	db.SetMaxOpenConns(1)
 	var v int
-	if err = db.QueryRow("pragma user_version").Scan(&v); err != nil || v > 2 {
+	if err = db.QueryRow("pragma user_version").Scan(&v); err != nil || v > 3 {
 		return nil, errors.New("unsupported database")
 	}
 	if v == 0 {
@@ -91,6 +94,16 @@ func Open(dir, origin string) (*App, error) {
 		}
 		_, err = db.Exec("begin;alter table changes add column recorded integer;update changes set recorded=unixepoch();create index changeTime on changes(recorded);create index memberUser on members(user,list);pragma user_version=2;commit")
 		if err != nil {
+			return nil, err
+		}
+	}
+	if v < 3 {
+		if v == 2 {
+			if _, err = a.Backup(); err != nil {
+				return nil, err
+			}
+		}
+		if _, err = db.Exec("begin;" + hooksSchema + "commit;"); err != nil {
 			return nil, err
 		}
 	}
@@ -132,20 +145,23 @@ func decode(r *http.Request, v any) {
 	d.DisallowUnknownFields()
 	require(d.Decode(v) == nil && d.Decode(new(any)) == io.EOF, 400, "invalid_json")
 }
-func (a *App) auth(w http.ResponseWriter, r *http.Request, path string) {
-	ip, secure := a.client(r)
+func (a *App) rateLimit(w http.ResponseWriter, ip string, limit int) {
 	a.mu.Lock()
 	if time.Since(a.window) > time.Minute {
 		a.window = time.Now()
 		a.attempts = map[string]int{}
 	}
 	a.attempts[ip]++
-	allowed := a.attempts[ip] <= 20
+	allowed := a.attempts[ip] <= limit
 	a.mu.Unlock()
 	if !allowed {
 		w.Header().Set("Retry-After", "60")
 	}
 	require(allowed, 429, "rate_limit")
+}
+func (a *App) auth(w http.ResponseWriter, r *http.Request, path string) {
+	ip, secure := a.client(r)
+	a.rateLimit(w, ip, 20)
 	select {
 	case a.slots <- struct{}{}:
 		defer func() { <-a.slots }()
@@ -252,8 +268,19 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	post := r.Method == "POST"
-	require(post || r.Method == "GET", 405, "method")
-	if post {
+	hook := p == "webhooks" || strings.HasPrefix(p, "webhooks/")
+	if hook {
+		ip, _ := a.client(r)
+		a.rateLimit(w, "hook/"+ip, 120)
+		r.Body = http.MaxBytesReader(w, r.Body, 128<<10)
+		if p == "webhooks/tasks" && post {
+			w.Header().Set("Content-Type", "application/json")
+			a.receive(w, r)
+			return
+		}
+	}
+	require(post || r.Method == "GET" || (hook && (r.Method == "PATCH" || r.Method == "DELETE")), 405, "method")
+	if r.Method != "GET" {
 		origin := a.Origin
 		if origin == "" {
 			origin = "http://" + r.Host
@@ -284,6 +311,10 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	require(r.Header.Get("X-Nordo-User") == "" || r.Header.Get("X-Nordo-User") == u.ID, 401, "account_changed")
 	_, err = a.DB.Exec("update sessions set active=unixepoch() where token=? and active<unixepoch()-300", digest(raw))
 	check(err)
+	if hook {
+		a.hooks(w, r, u, p)
+		return
+	}
 	switch r.Method + " " + p {
 	case "GET lists", "GET tasks":
 		a.list(w, r, u, p)

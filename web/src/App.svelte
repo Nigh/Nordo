@@ -33,6 +33,7 @@
   } from "./data";
   import strings from "./strings.json";
   import { parseFile, importItems } from "./transfer";
+  import Webhooks from "./Webhooks.svelte";
   import Access from "./Access.svelte";
   import Papa from "papaparse";
   type Key = keyof typeof strings;
@@ -1100,6 +1101,7 @@
           </div>
         {:else}
           <h2>{tr("settings")}</h2>
+          {#key user.ID}<Webhooks {user} {lists} {zh} fail={show} />{/key}
           <small>
             {tr("pending")} · {pending}<br />{tr("last_sync")} · {lastSync}
           </small>
