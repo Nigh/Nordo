@@ -296,3 +296,272 @@ aside > * {
     font-size: 0.78rem;
   }
 }
+
+.auth form {
+  width: min(410px, 94vw);
+  padding: clamp(20px, 5vw, 36px);
+  border-radius: 24px;
+  border: 1px solid var(--line);
+  background: var(--color-base-100);
+  box-shadow: 0 16px 48px #102f3110;
+}
+.auth label {
+  display: grid;
+  gap: 6px;
+  font-weight: 550;
+}
+.auth input {
+  width: 100%;
+  font-weight: 400;
+}
+aside {
+  width: min(396px, 100vw);
+  flex-shrink: 0;
+  padding: 18px;
+  scroll-padding-top: 64px;
+}
+aside .close {
+  align-self: flex-end;
+  justify-content: center;
+  width: 44px;
+  border-radius: 50%;
+  background: var(--color-base-100);
+}
+.preferences {
+  background: var(--color-base-200);
+  gap: 14px;
+  padding-bottom: calc(24px + env(safe-area-inset-bottom));
+}
+.preferences h2 {
+  margin: -54px 52px 6px 6px;
+  font-size: 1.5rem;
+}
+.preferences section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  background: var(--color-base-100);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 14px;
+  overflow-wrap: anywhere;
+}
+.preferences section h3 {
+  font-weight: 650;
+  color: var(--accent);
+  padding: 2px 8px 8px;
+}
+.preferences section > strong,
+.preferences section > small {
+  padding-inline: 8px;
+}
+.preferences small {
+  font-size: 0.88rem;
+  line-height: 1.65;
+}
+.preferences section > small {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.preferences :is(button, summary) {
+  padding-inline: 8px;
+  border-radius: 10px;
+  min-height: 44px;
+}
+.preferences section button {
+  width: 100%;
+  justify-content: space-between;
+}
+.preferences section button::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border: solid currentColor;
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg);
+  opacity: 0.6;
+  margin-right: 5px;
+}
+.preferences :is(button, summary):hover,
+aside .close:hover {
+  background: var(--tint);
+}
+.preferences .signout {
+  justify-content: center;
+  background: var(--color-base-100);
+  color: light-dark(#ae303b, #ffabb2);
+  font-weight: 600;
+}
+.preferences section > label {
+  padding: 8px;
+  flex-wrap: wrap;
+  border: 0;
+}
+.preferences fieldset {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.preferences code {
+  background: var(--tint);
+  padding: 12px;
+  border-radius: 10px;
+}
+select,
+aside input:not([type="checkbox"]),
+aside textarea,
+.auth input,
+dialog input {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  background-color: var(--color-base-100);
+  color: var(--color-base-content);
+  border: 1px solid color-mix(in srgb, currentColor 26%, transparent);
+  border-radius: 11px;
+  padding: 8px 12px;
+  font-size: 1rem;
+  box-shadow: none;
+}
+select,
+select.select {
+  appearance: none;
+  cursor: pointer;
+  padding-right: 34px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--accent) 50%),
+    linear-gradient(135deg, var(--accent) 50%, transparent 50%);
+  background-position:
+    right 18px center,
+    right 12px center;
+  background-repeat: no-repeat;
+  background-size: 6px 6px;
+}
+@supports (appearance: base-select) {
+  select,
+  select.select,
+  ::picker(select) {
+    appearance: base-select;
+  }
+  select::picker-icon {
+    display: none;
+  }
+  ::picker(select) {
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--color-base-100);
+    color: var(--color-base-content);
+    padding: 6px;
+    box-shadow: 0 8px 24px #0002;
+  }
+  option {
+    padding: 10px;
+    border-radius: 7px;
+  }
+  option:hover,
+  option:checked {
+    background: var(--tint);
+    color: var(--accent);
+  }
+}
+input[type="checkbox"] {
+  appearance: none;
+  flex: none;
+  width: 21px;
+  height: 21px;
+  border: 1.5px solid currentColor;
+  border-radius: 6px;
+  cursor: pointer;
+}
+input[type="checkbox"]:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+input[type="checkbox"]:checked::before {
+  content: "";
+  display: block;
+  width: 7px;
+  height: 12px;
+  border: solid var(--color-base-100);
+  border-width: 0 2px 2px 0;
+  transform: translate(6px, 2px) rotate(45deg);
+}
+input[type="file"]::file-selector-button {
+  background: var(--tint);
+  color: var(--accent);
+  border: 0;
+  padding: 4px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  margin-right: 8px;
+}
+aside input[type="color"] {
+  width: 100%;
+  cursor: pointer;
+}
+@media (max-width: 767px) {
+  aside {
+    width: 100%;
+  }
+  button {
+    min-height: 44px;
+  }
+  .preferences {
+    padding-inline: 12px;
+  }
+}
+.preferences .identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 1.12rem;
+}
+.identity span {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--tint);
+  color: var(--accent);
+  width: 40px;
+  height: 40px;
+  flex: none;
+}
+.preferences section :is(.language, [role="switch"]) {
+  justify-content: flex-start;
+}
+.preferences .language::after {
+  margin-left: auto;
+}
+.preferences section [role="switch"]::after {
+  display: none;
+}
+.track {
+  margin-left: auto;
+  width: 42px;
+  border-radius: 14px;
+  background: color-mix(in srgb, currentColor 52%, transparent);
+  padding: 3px;
+}
+.track::before {
+  content: "";
+  display: block;
+  border-radius: 50%;
+  background: var(--color-base-100);
+  width: 18px;
+  height: 18px;
+}
+[aria-checked="true"] .track {
+  background: var(--accent);
+}
+[aria-checked="true"] .track::before {
+  transform: translateX(18px);
+}
+.task input.completion {
+  border-radius: 50%;
+  color: var(--accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .track::before {
+    transition: transform 0.16s;
+  }
+}

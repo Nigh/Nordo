@@ -1,10 +1,13 @@
 <script lang="ts">
+  import ActionDialog, { ask } from "./ActionDialog.svelte";
   import { onMount } from "svelte";
   import { liveQuery } from "dexie";
   import { registerSW } from "virtual:pwa-register";
   import { Temporal } from "@js-temporal/polyfill";
   import {
     Sun,
+    Moon,
+    Languages,
     Star,
     CalendarDays,
     List,
@@ -279,12 +282,13 @@
     if (!db) return;
     if ((await db.pending.count()) || (await db.conflicts.count())) {
       download("json");
-      if (!confirm(tr("confirm") + " · " + tr("logout"))) return;
+      if (!(await ask(tr("confirm") + " · " + tr("logout")))) return;
     }
     try {
       await api("auth/logout", {}, user?.ID);
     } catch (e) {
-      if (!(e instanceof TypeError) || !confirm(tr("offline_logout"))) return;
+      if (!(e instanceof TypeError) || !(await ask(tr("offline_logout"))))
+        return;
       localStorage.revoke = user?.ID;
     }
     delete localStorage.account;
@@ -402,7 +406,7 @@
     }
   }
   async function remove(ids: string[]) {
-    if (ids.some((id) => listIds.has(id)) && !confirm(tr("confirm_delete")))
+    if (ids.some((id) => listIds.has(id)) && !(await ask(tr("confirm_delete"))))
       return;
     for (const id of ids) await change(id, {}, "delete");
     checked = [];
@@ -499,6 +503,7 @@
     drag = "";
   }
   function key(e: KeyboardEvent) {
+    if (document.querySelector("dialog[open]")) return;
     if (e.key === "Escape") {
       prefs = menu = false;
       edit = undefined;
@@ -564,7 +569,7 @@
         db,
       );
       if (
-        !confirm(
+        !(await ask(
           (file.name.toLowerCase().endsWith(".csv")
             ? tr("transfer_loss") + "\n"
             : "") +
@@ -578,7 +583,7 @@
               .slice(0, 5)
               .map((t) => t.title)
               .join("\n"),
-        )
+        ))
       )
         return;
       await importItems(db, rows);
@@ -590,20 +595,22 @@
     }
   }
   async function share(id: string) {
-    const role = confirm(tr("editor") + "?") ? "editor" : "viewer";
+    const role = await ask(tr("share"), "role");
+    if (!role) return;
     try {
       const res = await api<{ token: string }>(
         "invite",
         { listId: id, role },
         user?.ID,
       );
-      prompt(tr("token"), res.token);
+      await ask(tr("token"), "result", res.token);
     } catch (e) {
       show(e);
     }
   }
 </script>
 
+<ActionDialog {tr} />
 <svelte:window
   onkeydown={key}
   ononline={sync}
@@ -619,8 +626,15 @@
 {#if !user}
   <main class="auth">
     <form
+      novalidate
       onsubmit={(e) => {
         e.preventDefault();
+        if (!name.trim() || password.length < 10) {
+          error = zh
+            ? "请输入用户名和至少 10 位密码"
+            : "Enter a username and a password of at least 10 characters";
+          return;
+        }
         void auth();
       }}
     >
@@ -628,27 +642,35 @@
       <h1>Nordo</h1>
       <p>To do, or not to do.</p>
       {#if ready}
-        <input
-          class="input"
-          required
-          placeholder={tr("username")}
-          bind:value={name}
-          autocomplete="username"
-        />
-        <input
-          class="input"
-          type="password"
-          minlength="10"
-          required
-          placeholder={tr("password")}
-          bind:value={password}
-          autocomplete={mode === "login" ? "current-password" : "new-password"}
-        />
-        {#if mode !== "login"}<input
+        <label>
+          {tr("username")}<input
             class="input"
-            placeholder={tr("token")}
-            bind:value={token}
-          />{/if}
+            required
+            placeholder={tr("username")}
+            bind:value={name}
+            autocomplete="username"
+          />
+        </label>
+        <label>
+          {tr("password")}<input
+            class="input"
+            type="password"
+            minlength="10"
+            required
+            placeholder={tr("password")}
+            bind:value={password}
+            autocomplete={mode === "login"
+              ? "current-password"
+              : "new-password"}
+          />
+        </label>
+        {#if mode !== "login"}<label>
+            {tr("token")}<input
+              class="input"
+              placeholder={tr("token")}
+              bind:value={token}
+            />
+          </label>{/if}
         <button class="btn btn-primary">{tr(mode)}</button>
         {#if mode !== "setup"}<button
             type="button"
@@ -821,7 +843,7 @@
             </label>
             <input
               type="checkbox"
-              class="checkbox checkbox-primary rounded-full"
+              class="completion"
               checked={!!t.completed}
               onchange={() => toggle(t)}
               aria-label={tr("done") + " " + t.title}
@@ -871,7 +893,7 @@
       </form>
     </main>
     {#if edit || prefs}
-      <aside>
+      <aside class={{ preferences: !edit }}>
         <button
           class="close"
           onclick={() => {
@@ -1101,108 +1123,132 @@
           </div>
         {:else}
           <h2>{tr("settings")}</h2>
-          {#key user.ID}<Webhooks {user} {lists} {zh} fail={show} />{/key}
-          <small>
-            {tr("pending")} · {pending}<br />{tr("last_sync")} · {lastSync}
-          </small>
-          <Access
-            {user}
-            {tr}
-            close={() => (prefs = false)}
-            refresh={sync}
-            fail={show}
-          />
-          <button onclick={() => (zh = !zh)}>
-            {zh ? "English" : "简体中文"}
-          </button><button onclick={() => (dark = !dark)}>{tr("theme")}</button>
-          <button onclick={() => download("json")}>
-            {tr("export_data")} JSON
-          </button><button onclick={() => download("csv")}>
-            {tr("export_data")} CSV
-          </button>
-          <button
-            onclick={async () => {
-              const token = prompt(tr("token"));
-              if (token)
-                try {
-                  await api("accept", { token }, user?.ID);
-                  void sync();
-                } catch (e) {
-                  show(e);
-                }
-            }}
-          >
-            {tr("accept")}
-          </button>
-          {#if install}<button onclick={() => install?.prompt()}>
-              {tr("install")}
-            </button>{/if}
-          {#if update}<button onclick={() => updateApp(true)}>
-              {tr("update")}
-            </button>{/if}
-          <label>
-            {tr("import_data")}<input
-              type="file"
-              accept=".csv,.json"
-              onchange={(e) => transfer(e.currentTarget.files?.[0])}
+          <section>
+            <h3>{tr("account_sync")}</h3>
+            <strong class="identity">
+              <span aria-hidden="true">
+                {user.Name.slice(0, 1).toUpperCase()}
+              </span>{user.Name}
+            </strong>
+            <small>
+              {tr("pending")} · {pending}<br />{tr("last_sync")} · {lastSync}
+            </small>
+            <Access
+              {user}
+              {tr}
+              close={() => (prefs = false)}
+              refresh={sync}
+              fail={show}
             />
-          </label>
-          {#if user.Admin}
-            <button
-              onclick={async () => {
-                try {
-                  const r = await api<{ file: string }>(
-                    "admin/backup",
-                    {},
-                    user?.ID,
-                  );
-                  alert(r.file);
-                } catch (e) {
-                  show(e);
-                }
-              }}
+          </section>
+          <section>
+            <h3>{tr("appearance")}</h3>
+            <button class="language" onclick={() => (zh = !zh)}>
+              <Languages size={18} />{zh ? "English" : "简体中文"}
+            </button><button
+              role="switch"
+              aria-checked={dark}
+              onclick={() => (dark = !dark)}
             >
-              {tr("backup")}
+              {#if dark}<Moon size={18} />{:else}<Sun size={18} />{/if}
+              {zh ? "深色模式" : "Dark mode"}<span class="track"></span>
             </button>
-            <button
-              onclick={async () => {
-                try {
-                  const r = await api<{ token: string }>(
-                    "invite",
-                    {},
-                    user?.ID,
-                  );
-                  prompt(tr("token"), r.token);
-                } catch (e) {
-                  show(e);
-                }
-              }}
-            >
-              {tr("token")}
+          </section>
+          <section>
+            <h3>{tr("data_settings")}</h3>
+            <button onclick={() => download("json")}>
+              {tr("export_data")} JSON
+            </button><button onclick={() => download("csv")}>
+              {tr("export_data")} CSV
             </button>
             <label>
-              {tr("registration")}<select
-                onchange={async (e) => {
-                  const v = e.currentTarget.value;
-                  if (!v) return;
+              {tr("import_data")}<input
+                type="file"
+                accept=".csv,.json"
+                onchange={(e) => transfer(e.currentTarget.files?.[0])}
+              />
+            </label>
+          </section>
+          <section>
+            {#key user.ID}<Webhooks {user} {lists} {zh} fail={show} />{/key}
+            <button
+              onclick={async () => {
+                const token = await ask(tr("token"), "token");
+                if (token)
                   try {
-                    await api(
-                      "admin/registration",
-                      { open: v === "true" },
+                    await api("accept", { token }, user?.ID);
+                    void sync();
+                  } catch (e) {
+                    show(e);
+                  }
+              }}
+            >
+              {tr("accept")}
+            </button>
+            {#if install}<button onclick={() => install?.prompt()}>
+                {tr("install")}
+              </button>{/if}
+            {#if update}<button onclick={() => updateApp(true)}>
+                {tr("update")}
+              </button>{/if}
+          </section>
+          {#if user.Admin}<section>
+              <h3>{zh ? "服务器管理" : "Server administration"}</h3>
+              <button
+                onclick={async () => {
+                  try {
+                    const r = await api<{ file: string }>(
+                      "admin/backup",
+                      {},
                       user?.ID,
                     );
+                    await ask(tr("backup"), "result", r.file);
                   } catch (e) {
                     show(e);
                   }
                 }}
               >
-                <option value="">—</option><option value="true">
-                  {tr("enable")}
-                </option><option value="false">{tr("disable")}</option>
-              </select>
-            </label>
-          {/if}
-          <button onclick={logout}>{tr("logout")}</button>
+                {tr("backup")}
+              </button>
+              <button
+                onclick={async () => {
+                  try {
+                    const r = await api<{ token: string }>(
+                      "invite",
+                      {},
+                      user?.ID,
+                    );
+                    await ask(tr("token"), "result", r.token);
+                  } catch (e) {
+                    show(e);
+                  }
+                }}
+              >
+                {tr("token")}
+              </button>
+              <label>
+                {tr("registration")}<select
+                  onchange={async (e) => {
+                    const v = e.currentTarget.value;
+                    if (!v) return;
+                    try {
+                      await api(
+                        "admin/registration",
+                        { open: v === "true" },
+                        user?.ID,
+                      );
+                    } catch (e) {
+                      show(e);
+                    }
+                  }}
+                >
+                  <option value="">—</option><option value="true">
+                    {tr("enable")}
+                  </option><option value="false">{tr("disable")}</option>
+                </select>
+              </label>
+            </section>{/if}
+          <button class="signout" onclick={logout}>{tr("logout")}</button>
           {#if conflicts.length}<h2>{tr("conflicts")}</h2>
             {#each conflicts as op (op.mutationId)}<pre>{JSON.stringify(
                   op.patch,

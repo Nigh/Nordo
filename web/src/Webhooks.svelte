@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ask } from "./ActionDialog.svelte";
   import { api, type User, type Item } from "./data";
   let {
     user,
@@ -142,9 +143,9 @@
         {h.enabled ? (zh ? "停用" : "Disable") : zh ? "启用" : "Enable"}
       </button>
       <button
-        onclick={() => {
+        onclick={async () => {
           if (
-            confirm(
+            await ask(
               zh ? "原令牌将立即失效，继续？" : "Invalidate current token?",
             )
           )
@@ -172,8 +173,8 @@
         {/if}
       {/if}
       <button
-        onclick={() => {
-          if (confirm(zh ? "删除 Webhook？" : "Delete webhook?"))
+        onclick={async () => {
+          if (await ask(zh ? "删除 Webhook？" : "Delete webhook?"))
             void run("/" + h.id, undefined, "DELETE");
         }}
       >
@@ -210,8 +211,5 @@
     align-items: center;
     gap: 4px;
     margin: 4px;
-  }
-  input[type="checkbox"] {
-    width: auto;
   }
 </style>

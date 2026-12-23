@@ -114,4 +114,5 @@
     <string name="data_settings">Import and export</string>
     <string name="notifications">Notifications</string>
     <string name="about_nordo">About Nordo</string>
+    <string name="resume_account">Resume account</string>
 </resources>

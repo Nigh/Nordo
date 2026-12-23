@@ -23,6 +23,7 @@ curl -fsS --retry-connrefused --retry 5 "$base/readyz" >/dev/null
 pass=$(cat /proc/sys/kernel/random/uuid)
 curl -fsS -X POST -H 'X-Nordo: 1' -d "{\"username\":\"tester\",\"password\":\"$pass\",\"token\":\"$(cat "$dir/setup-token")\"}" "$base/api/v1/setup" >/dev/null
 test_class OfflineTest -e base "$base" -e pass "$pass"
+test_class LoginDialogTest -e base "$base" -e pass "$pass"
 adb shell pm grant io.github.nigh.nordo android.permission.POST_NOTIFICATIONS
 adb shell appops set io.github.nigh.nordo SCHEDULE_EXACT_ALARM allow
 test_class NativeTest -e base "$base" -e pass "$pass"
