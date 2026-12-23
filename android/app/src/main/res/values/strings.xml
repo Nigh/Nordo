@@ -74,10 +74,6 @@
     <string name="from_completion">From completion</string>
     <string name="backup">Create backup</string>
     <string name="registration">Public registration</string>
-    <string name="merge">Merge local tasks</string>
-    <string name="replace_data">Replace local workspace</string>
-    <string name="separate">Keep separate</string>
-    <string name="warning">Replace local data? Export a backup first.</string>
     <string name="sort_up">Move up</string>
     <string name="sort_down">Move down</string>
     <string name="dynamic">Dynamic colors</string>
@@ -112,4 +108,10 @@
     <string name="active_only">Web reminders work while Nordo is open.</string>
     <string name="transfer_loss">CSV omits recurrence and steps. Use JSON to preserve them.</string>
     <string name="invalid_version">Unsupported server version</string>
+    <string name="task_details">Task details</string>
+    <string name="appearance">Appearance</string>
+    <string name="account_sync">Account and sync</string>
+    <string name="data_settings">Import and export</string>
+    <string name="notifications">Notifications</string>
+    <string name="about_nordo">About Nordo</string>
 </resources>

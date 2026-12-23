@@ -80,6 +80,25 @@ test("setup, persist, reload offline, reconnect and logout", async ({
   ).toEqual([]);
   await page.getByRole("button", { name: "Lists" }).click();
   await page.getByText("Alex").click();
+  const hooks = page
+    .locator("details")
+    .filter({ has: page.getByText("Webhook", { exact: true }) });
+  await hooks.locator("summary").click();
+  await hooks
+    .getByLabel("List", { exact: true })
+    .selectOption({ label: "Inbox" });
+  await hooks.getByText("Create webhook").click();
+  await expect(hooks.getByText("Rotate token")).toBeVisible();
+  const token = await hooks.locator("code").last().innerText();
+  const receive = () =>
+    context.request.post("/api/v1/webhooks/tasks", {
+      headers: { Authorization: "Bearer " + token },
+      data: { title: "Webhook check" },
+    });
+  expect((await receive()).status()).toBe(201);
+  await hooks.getByText("Disable", { exact: true }).click();
+  await expect(hooks.getByText("Enable", { exact: true })).toBeVisible();
+  expect((await receive()).status()).toBe(401);
   await page.getByText("Sign out").click();
   await expect(page.getByPlaceholder("Username")).toBeVisible();
 });

@@ -27,7 +27,7 @@ func Verify(path string) error {
 	if e = db.QueryRow("pragma user_version").Scan(&version); e != nil {
 		return e
 	}
-	if result != "ok" || bad != 0 || (version != 1 && version != 2) {
+	if result != "ok" || bad != 0 || (version != 1 && version != 2 && version != 3) {
 		return fmt.Errorf("invalid backup")
 	}
 	return db.QueryRow("select count(*) from entities").Scan(&bad)
@@ -64,7 +64,7 @@ func (a *App) Restore(path string) error {
 		return e
 	}
 	defer tx.Rollback()
-	if _, e = tx.Exec("delete from sessions;delete from members;delete from users;"); e != nil {
+	if _, e = tx.Exec("delete from merged;delete from hooks;delete from sessions;delete from members;delete from users;"); e != nil {
 		return e
 	}
 	if _, e = tx.Exec("delete from changes"); e != nil {
@@ -72,6 +72,15 @@ func (a *App) Restore(path string) error {
 	}
 	for _, table := range []string{"users", "members", "settings", "entities", "receipts", "invites"} {
 		if _, e = tx.Exec("delete from " + table + ";insert into " + table + " select * from old." + table); e != nil {
+			return e
+		}
+	}
+	var version int
+	if e = tx.QueryRow("pragma old.user_version").Scan(&version); e != nil {
+		return e
+	}
+	if version >= 3 {
+		if _, e = tx.Exec("insert into merged select * from old.merged;insert into hooks select * from old.hooks;update hooks set enabled=0;insert into hookRequests select * from old.hookRequests"); e != nil {
 			return e
 		}
 	}

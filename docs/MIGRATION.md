@@ -6,7 +6,7 @@ The server supports GET /api/v1/export with optional ?format=csv. POST the file 
 
 ## Microsoft To Do
 
-[Outlook mailbox export](https://support.microsoft.com/en-gb/outlook/export-your-outlook-com-mailbox) produces a PST file. Nordo does not parse PST. The separate importer reads [Graph tasks](https://learn.microsoft.com/en-us/graph/api/resources/todotask?view=graph-rest-1.0) and [checklist items](https://learn.microsoft.com/en-us/graph/api/todotask-list-checklistitems?view=graph-rest-1.0).
+The separate importer reads [Graph tasks](https://learn.microsoft.com/en-us/graph/api/resources/todotask?view=graph-rest-1.0) and [checklist items](https://learn.microsoft.com/en-us/graph/api/todotask-list-checklistitems?view=graph-rest-1.0).
 
 1. Register a Microsoft public client application for your account type. Enable public client flows and delegated Tasks.Read. Tenant policy may require approval.
 2. Run the following with your own public client ID and a new output path.

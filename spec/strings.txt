@@ -73,10 +73,6 @@ last_day|Last day of month|每月最后一天
 from_completion|From completion|按完成日期
 backup|Create backup|创建备份
 registration|Public registration|公开注册
-merge|Merge local tasks|合并本地任务
-replace_data|Replace local workspace|替换本地工作区
-separate|Keep separate|独立保留
-warning|Replace local data? Export a backup first.|确认替换本地数据？请先导出备份。
 sort_up|Move up|上移
 sort_down|Move down|下移
 dynamic|Dynamic colors|动态颜色
@@ -111,3 +107,9 @@ exact_permission|Exact alarm settings|精确闹钟设置
 active_only|Web reminders work while Nordo is open.|Web 提醒仅在 Nordo 打开时运行。
 transfer_loss|CSV omits recurrence and steps. Use JSON to preserve them.|CSV 不包含重复规则和步骤，请使用 JSON 保留这些内容。
 invalid_version|Unsupported server version|不支持的服务器版本
+task_details|Task details|任务详情
+appearance|Appearance|外观
+account_sync|Account and sync|账号与同步
+data_settings|Import and export|导入与导出
+notifications|Notifications|通知
+about_nordo|About Nordo|关于 Nordo

@@ -12,3 +12,5 @@ local.properties
 playwright-report/
 test-results/
 server/nordo
+
+webhook.key

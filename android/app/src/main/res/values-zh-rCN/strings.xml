@@ -74,10 +74,6 @@
     <string name="from_completion">按完成日期</string>
     <string name="backup">创建备份</string>
     <string name="registration">公开注册</string>
-    <string name="merge">合并本地任务</string>
-    <string name="replace_data">替换本地工作区</string>
-    <string name="separate">独立保留</string>
-    <string name="warning">确认替换本地数据？请先导出备份。</string>
     <string name="sort_up">上移</string>
     <string name="sort_down">下移</string>
     <string name="dynamic">动态颜色</string>
@@ -112,4 +108,10 @@
     <string name="active_only">Web 提醒仅在 Nordo 打开时运行。</string>
     <string name="transfer_loss">CSV 不包含重复规则和步骤，请使用 JSON 保留这些内容。</string>
     <string name="invalid_version">不支持的服务器版本</string>
+    <string name="task_details">任务详情</string>
+    <string name="appearance">外观</string>
+    <string name="account_sync">账号与同步</string>
+    <string name="data_settings">导入与导出</string>
+    <string name="notifications">通知</string>
+    <string name="about_nordo">关于 Nordo</string>
 </resources>

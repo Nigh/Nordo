@@ -117,9 +117,10 @@ export async function api<T>(
   path: string,
   body?: unknown,
   user?: string,
+  method = body ? "POST" : "GET",
 ): Promise<T> {
   const res = await fetch("/api/v1/" + path, {
-    method: body ? "POST" : "GET",
+    method,
     body: body ? JSON.stringify(body) : undefined,
     headers: {
       "Content-Type": "application/json",

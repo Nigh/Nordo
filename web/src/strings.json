@@ -299,22 +299,6 @@
     "Public registration",
     "公开注册"
   ],
-  "merge": [
-    "Merge local tasks",
-    "合并本地任务"
-  ],
-  "replace_data": [
-    "Replace local workspace",
-    "替换本地工作区"
-  ],
-  "separate": [
-    "Keep separate",
-    "独立保留"
-  ],
-  "warning": [
-    "Replace local data? Export a backup first.",
-    "确认替换本地数据？请先导出备份。"
-  ],
   "sort_up": [
     "Move up",
     "上移"
@@ -450,5 +434,29 @@
   "invalid_version": [
     "Unsupported server version",
     "不支持的服务器版本"
+  ],
+  "task_details": [
+    "Task details",
+    "任务详情"
+  ],
+  "appearance": [
+    "Appearance",
+    "外观"
+  ],
+  "account_sync": [
+    "Account and sync",
+    "账号与同步"
+  ],
+  "data_settings": [
+    "Import and export",
+    "导入与导出"
+  ],
+  "notifications": [
+    "Notifications",
+    "通知"
+  ],
+  "about_nordo": [
+    "About Nordo",
+    "关于 Nordo"
   ]
 }

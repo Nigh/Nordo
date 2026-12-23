@@ -113,18 +113,16 @@ fun parseArchive(text: String, inbox: String): List<Item> {
     return items.filter { it.deletedAt == null }
 }
 
-suspend fun Repo.importLocal(items: List<Item>, replace: Boolean = false) {
+suspend fun Repo.importLocal(items: List<Item>, source: String? = null) {
     require(workspace == "local")
     db.withTransaction {
         val inbox = requireNotNull(store.meta("inbox"))
-        if (replace) {
-            store.clear()
-            store.put(Item(inbox, "Inbox", inbox, "list", inbox = true))
-        }
         val lists = items.filter { it.entityType == "list" && !it.inbox }.map { it.id }.toSet()
         for (t in items.sortedBy { it.entityType }) {
-            if (!t.inbox && store.get(t.id) == null)
+            if (!t.inbox && store.get(t.id) == null) {
+                if (source != null) store.set(Meta("source/" + t.id, source))
                 store.put(t.copy(listId = if (t.listId in lists) t.listId else inbox, version = 0))
+            }
         }
     }
     Alarm.schedule(context, this)
@@ -144,16 +142,16 @@ fun Transfer(repo: Repo, feedback: (Int) -> Unit) {
             if (uri != null)
                 scope.launch {
                     runCatching {
-                            withContext(Dispatchers.IO) {
-                                val items = repo.store.all()
-                                val text =
-                                    if (csv) encodeCsv(items)
-                                    else json.encodeToString(Archive(items = items))
-                                requireNotNull(resolver.openOutputStream(uri, "wt"))
-                                    .bufferedWriter()
-                                    .use { it.write(text) }
-                            }
+                        withContext(Dispatchers.IO) {
+                            val items = repo.store.all()
+                            val text =
+                                if (csv) encodeCsv(items)
+                                else json.encodeToString(Archive(items = items))
+                            requireNotNull(resolver.openOutputStream(uri, "wt"))
+                                .bufferedWriter()
+                                .use { it.write(text) }
                         }
+                    }
                         .onFailure { feedback(R.string.failed) }
                 }
         }
@@ -162,14 +160,14 @@ fun Transfer(repo: Repo, feedback: (Int) -> Unit) {
             if (uri != null)
                 scope.launch {
                     runCatching {
-                            withContext(Dispatchers.IO) {
-                                val text =
-                                    requireNotNull(resolver.openInputStream(uri))
-                                        .bufferedReader()
-                                        .use { it.readText() }
-                                parseArchive(text, requireNotNull(repo.store.meta("inbox")))
-                            }
+                        withContext(Dispatchers.IO) {
+                            val text =
+                                requireNotNull(resolver.openInputStream(uri)).bufferedReader().use {
+                                    it.readText()
+                                }
+                            parseArchive(text, requireNotNull(repo.store.meta("inbox")))
                         }
+                    }
                         .onSuccess { preview = it }
                         .onFailure { feedback(R.string.invalid) }
                 }

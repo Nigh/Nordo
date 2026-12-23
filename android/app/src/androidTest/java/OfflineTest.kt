@@ -22,6 +22,11 @@ class OfflineTest {
         ui.waitUntil(10000) { ui.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }
         ui.activityRule.scenario.recreate()
         ui.waitUntil(10000) { ui.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText(title).performTouchInput { swipeLeft() }
+        val undo = ui.activity.getString(R.string.undo)
+        ui.waitUntil(5000) { ui.onAllNodesWithText(undo).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText(undo).performClick()
+        ui.waitUntil(5000) { ui.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }
         val repo = Repo(ui.activity)
         runBlocking {
             val t = repo.store.all().single { it.title == title }
@@ -39,20 +44,40 @@ class ConnectedTest {
         val args = InstrumentationRegistry.getArguments()
         val base = args.getString("base")
         Assume.assumeNotNull(base)
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val target = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefsName = "login-test-" + uid()
+        val context =
+            object : android.content.ContextWrapper(target) {
+                override fun getSharedPreferences(name: String, mode: Int) =
+                    super.getSharedPreferences(if (name == "workspaces") prefsName else name, mode)
+            }
         runBlocking {
-            val ws =
-                login(
-                    context,
-                    base!!,
-                    "tester",
-                    args.getString("pass")!!,
-                    R.string.merge,
-                    false,
-                    "",
+            suspend fun signIn() =
+                login(context, base!!, "tester", args.getString("pass")!!, false, "")
+            val local = Repo(context)
+            local.init()
+            val draft =
+                Item(
+                    title = "Local " + uid(),
+                    listId = local.store.meta("inbox")!!,
+                    myDayDate = java.time.LocalDate.now().toString(),
+                    steps = listOf(Step(title = "First")),
                 )
+            val ws =
+                try {
+                    local.write(draft)
+                    val first = signIn()
+                    local.write(draft.copy(id = uid(), steps = listOf(Step(title = "First"))))
+                    Assert.assertEquals(first, signIn())
+                    first
+                } finally {
+                    local.db.close()
+                }
             val repo = Repo(context, ws)
             try {
+                val merged = repo.store.all().single { it.title == draft.title }
+                Assert.assertEquals(draft.myDayDate, merged.myDayDate)
+                Assert.assertEquals(draft.steps, merged.steps)
                 val inbox = repo.store.meta("inbox")!!
                 val t =
                     Item(
@@ -85,7 +110,6 @@ class CrossDeviceTest {
                     base,
                     "tester",
                     args.getString("pass")!!,
-                    R.string.separate,
                     false,
                     "",
                 )
@@ -204,6 +228,10 @@ class VolumeTest {
                 "first page=" + (System.nanoTime() - firstPage) / 1000000 + "ms",
             )
             Assert.assertEquals(10000, all.size)
+            dao.set(Meta("source/" + ids.first(), "other"))
+            dao.set(Meta("source/" + tasks[1].id, "other"))
+            Assert.assertEquals(10100, dao.forLogin("other").size)
+            Assert.assertEquals(9998, dao.forLogin("first").size)
             android.util.Log.i(
                 "NordoBenchmark",
                 "update+read p95=" + ms.sorted()[18] + "us full load=" + fullMs + "ms",

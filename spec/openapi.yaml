@@ -3,6 +3,80 @@ info:
   title: Nordo
   version: 1.0.0
 paths:
+  /api/v1/webhooks:
+    get:
+      responses:
+        '200': {description: Success}
+        default: {description: Error}
+    post:
+      parameters:
+      - {in: header, name: X-Nordo, required: true, schema: {const: '1'}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [direction, listId], properties: {direction: {enum: [in, out]}, listId: {type: string}, url: {type: string}, events: {type: array, items: {type: string}}}}
+      responses:
+        '200': {description: Success}
+        default: {description: Error}
+  /api/v1/webhooks/{id}:
+    parameters:
+    - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+    patch:
+      parameters:
+      - {in: header, name: X-Nordo, required: true, schema: {const: '1'}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [enabled], properties: {enabled: {type: boolean}}}
+      responses:
+        '200': {description: Success}
+        default: {description: Error}
+    delete:
+      parameters:
+      - {in: header, name: X-Nordo, required: true, schema: {const: '1'}}
+      responses:
+        '200': {description: Success}
+        default: {description: Error}
+  /api/v1/webhooks/{id}/rotate:
+    parameters:
+    - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+    post:
+      parameters:
+      - {in: header, name: X-Nordo, required: true, schema: {const: '1'}}
+      responses:
+        '200': {description: Success}
+        default: {description: Error}
+  /api/v1/webhooks/{id}/test:
+    parameters:
+    - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+    post:
+      parameters:
+      - {in: header, name: X-Nordo, required: true, schema: {const: '1'}}
+      responses:
+        '200': {description: Success}
+        default: {description: Error}
+  /api/v1/webhooks/{id}/deliveries:
+    parameters:
+    - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+    get:
+      responses:
+        '200': {description: Success}
+        default: {description: Error}
+  /api/v1/webhooks/tasks:
+    post:
+      security: [{webhookToken: []}]
+      parameters:
+      - {in: header, name: Idempotency-Key, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [title], properties: {title: {type: string}, notes: {type: string}, important: {type: boolean}, dueDate: {type: string}, dueTime: {type: string}, timeZone: {type: string}, reminder: {type: string, format: date-time}}}
+      responses:
+        '201': {description: Success}
+        default: {description: Error}
   /api/v1/info:
     get:
       summary: 服务信息、协议版本和初始化状态
@@ -361,6 +435,9 @@ paths:
     post:
       summary: 导入预览
       parameters:
+      - in: query
+        name: mode
+        schema: {enum: [login]}
       - in: header
         name: X-Nordo
         required: true
@@ -391,6 +468,9 @@ paths:
     post:
       summary: 事务导入
       parameters:
+      - in: query
+        name: mode
+        schema: {enum: [login]}
       - in: header
         name: X-Nordo
         required: true
@@ -1077,6 +1157,7 @@ components:
       items:
         $ref: '#/components/schemas/Entity'
   securitySchemes:
+    webhookToken: {type: http, scheme: bearer}
     cookie:
       type: apiKey
       in: cookie

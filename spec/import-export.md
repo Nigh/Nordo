@@ -7,3 +7,5 @@ An inbox entry maps to the current user's Inbox. Imported lists are private. Imp
 CSV uses UTF-8 with optional BOM, comma separators, doubled quotes, and quoted multiline fields. The title column is required. Columns id, notes, dueDate, completed and important are optional. Flat imports go to Inbox. Export includes listId for reference. JSON is preferred for preserving history and hierarchical data. Spreadsheet-dangerous leading characters are escaped when exporting CSV.
 
 Review [migration](../docs/MIGRATION.md) for the optional Microsoft Graph tool and field limitations.
+
+Android uses ?mode=login on preview and commit. Match Inbox and unique private lists by name. Skip known IDs and equivalent tasks (including ordered steps, recurrence and personal fields, excluding IDs, sort order and audit timestamps). Never overwrite server records.
