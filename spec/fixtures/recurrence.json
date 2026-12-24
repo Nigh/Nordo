@@ -78,5 +78,26 @@
     "frequency": "daily",
     "endDate": "2027-01-01",
     "next": "2027-01-01"
+  },
+  {
+    "date": "2026-12-08",
+    "frequency": "monthly",
+    "ordinal": 2,
+    "weekday": 2,
+    "next": "2027-01-12"
+  },
+  {
+    "date": "2026-12-28",
+    "frequency": "monthly",
+    "ordinal": -1,
+    "weekday": 1,
+    "next": "2027-01-25"
+  },
+  {
+    "date": "2026-12-29",
+    "frequency": "monthly",
+    "ordinal": 5,
+    "weekday": 2,
+    "next": "2027-03-30"
   }
 ]

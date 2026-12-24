@@ -87,7 +87,7 @@ func (a *App) schedules(now time.Time) {
  left join entities p on p.kind='personal' and p.private=h.user and json_extract(p.body,'$.taskId')=t.id and json_extract(p.body,'$.deletedAt') is null
  where exists(select 1 from entities l where l.id=h.list and json_extract(l.body,'$.deletedAt') is null)
  and h.enabled and h.direction='out' and (h.events like '%task.reminder%' or h.events like '%task.overdue%')
- and json_extract(t.body,'$.deletedAt') is null and not coalesce(json_extract(t.body,'$.completed'),0)`)
+ and json_extract(t.body,'$.deletedAt') is null and not coalesce(json_extract(t.body,'$.completed'),0) and not coalesce(json_extract(t.body,'$.notToDo'),0)`)
 	check(e)
 	defer rows.Close()
 	for rows.Next() {

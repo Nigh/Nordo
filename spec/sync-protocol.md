@@ -241,3 +241,7 @@ SSE 仅发送需要重新同步的信号及用户可见的 revision。客户端�
 以 openapi.yaml 的实际路径为准。设备撤销、邀请、接受、成员管理和退出分别使用 POST devices/revoke、invite、accept、members、member。退出时提供当前用户 ID 和空角色。访问权变化通过用户授权代次使游标失效，客户端重新下载可见快照。快照单响应，增量按 500 条分页。服务端字段版本保存在实体记录，冲突由客户端队列保留。服务端同一用户内 mutationId 唯一，设备参与请求摘要。服务端历史变更记录独立 epoch，客户端在携带待提交操作时通过 sync/state 检查历史。compact 是手动维护命令，默认保留 90 天。普通 HTTP 写入要求 X-Nordo: 1，浏览器 Origin 必须匹配。客户端通过 X-Nordo-User 防止不同标签页间的账号误写。任务创建时 patch 含 listId 和 title，个人状态创建含 title、taskId 和 listId。归档格式见 import-export.md。
 
 inbox 标志仅用于当前用户自己的默认清单。接收他人共享的默认清单时，快照、增量、清单查询和导出均按普通清单处理，保留原 ID。
+
+### 标签版本 1
+
+sync/state 返回 tagVersion。新客户端发现旧服务时保留待发送操作，升级服务后重试。创建任务可传 tagIds，修改任务以 addTags 和 removeTags 数组表达增删，同一 ID 同时出现时以移除为准。子任务随 steps 一起做版本冲突检测。移动空间清除原任务和子任务上的标签。导入 JSON 时先建立空间和标签再映射任务引用。

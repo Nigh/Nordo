@@ -32,7 +32,7 @@ class CompleteItem : ActionCallback {
         val r = Repo(context, workspace)
         try {
             val t = r.store.get(parameters[taskKey] ?: return) ?: return
-            if (t.deletedAt == null && !t.completed) r.write(t, "complete")
+            if (t.deletedAt == null && !t.notToDo && !t.completed) r.write(t, "complete")
         } finally {
             r.db.close()
         }
@@ -49,7 +49,8 @@ class ChooseList : ActionCallback {
         val repo = Repo(context, ws)
         val ids =
             try {
-                listOf("") + repo.store.all().filter { it.entityType == "list" }.map { it.id }
+                listOf("") +
+                    repo.store.all().filter { it.entityType in listOf("list", "tag") }.map { it.id }
             } finally {
                 repo.db.close()
             }
@@ -86,12 +87,17 @@ class TasksWidget : GlanceAppWidget() {
                 }
             val current =
                 context.getSharedPreferences("widgets", 0).getString(ws + id.toString(), "")
-            val list = items.find { it.id == current && it.entityType == "list" }
-            val title = list?.title ?: context.getString(R.string.day)
+            val list = items.find { it.id == current && it.entityType in listOf("list", "tag") }
+            val title =
+                if (list?.inbox == true) context.localized().getString(R.string.inbox)
+                else list?.title ?: context.localized().getString(R.string.day)
             val visible = items.filter {
                 it.entityType == "task" &&
+                    !it.notToDo &&
                     !it.completed &&
-                    (if (list == null) it.myDayDate == LocalDate.now().toString()
+                    (if (list == null) it.doing || it.myDayDate == LocalDate.now().toString()
+                    else if (list.entityType == "tag")
+                        list.id in it.tagIds || it.steps.any { s -> list.id in s.tagIds }
                     else it.listId == list.id)
             }
 

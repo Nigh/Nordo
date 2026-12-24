@@ -565,3 +565,146 @@ aside input[type="color"] {
     transition: transform 0.16s;
   }
 }
+
+.shell {
+  max-width: 1088px;
+  margin-inline: auto;
+  background: var(--color-base-100);
+  box-shadow: 0 0 0 1px var(--line);
+}
+body {
+  background: color-mix(
+    in srgb,
+    var(--color-base-200) 60%,
+    var(--color-base-100)
+  );
+}
+@media (min-width: 1200px) {
+  .shell:has(aside) {
+    max-width: 1480px;
+  }
+}
+@media (min-width: 768px) {
+  nav {
+    width: 248px;
+    flex-shrink: 0;
+  }
+  .workspace {
+    padding-inline: 32px;
+  }
+}
+aside {
+  width: min(392px, 100vw);
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.chips b,
+.chips button,
+aside [aria-pressed] {
+  padding: 3px 9px;
+  border-radius: 10px;
+  background: var(--color-base-200);
+  overflow-wrap: anywhere;
+}
+aside [aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--color-base-100);
+}
+aside button,
+.task button {
+  min-height: 44px;
+}
+aside form {
+  display: flex;
+  gap: 8px;
+}
+aside form input {
+  flex: 1;
+  min-width: 0;
+}
+.section,
+nav h3 {
+  font-size: 0.84rem;
+  font-weight: 600;
+  padding: 14px 10px 6px;
+}
+.task.undated {
+  background: var(--color-base-200);
+  border-radius: 10px;
+  margin-bottom: 6px;
+}
+.child {
+  padding-inline-start: 14px;
+  border-inline-start: 2px solid var(--accent);
+}
+
+.step {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.step .input {
+  flex: 1;
+  min-width: 70px;
+}
+.step button {
+  justify-content: center;
+  min-width: 28px;
+}
+nav button,
+.section {
+  min-height: 44px;
+}
+nav button {
+  overflow-wrap: anywhere;
+}
+.task .name {
+  min-width: 0;
+}
+.task .chips:empty {
+  display: none;
+}
+aside select {
+  max-width: 65%;
+}
+@media (max-width: 767px) {
+  .shell aside {
+    width: 100vw;
+  }
+  .step {
+    flex-wrap: wrap;
+  }
+}
+
+.task:empty {
+  display: none;
+}
+.child {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin: 6px 0 6px 24px;
+}
+.child .name {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.child small {
+  color: var(--color-base-content);
+  opacity: 0.75;
+}
+aside {
+  scroll-padding-bottom: 86px;
+}
+.save-bar {
+  position: sticky;
+  bottom: -18px;
+  background: var(--color-base-100);
+  padding-block: 12px;
+  border-top: 1px solid var(--line);
+  z-index: 1;
+}

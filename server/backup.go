@@ -87,5 +87,8 @@ func (a *App) Restore(path string) error {
 	if _, e = tx.Exec("update settings set v=hex(randomblob(16)) where k='epoch';delete from invites"); e != nil {
 		return e
 	}
+	if e = migrateTags(tx); e != nil {
+		return e
+	}
 	return tx.Commit()
 }

@@ -45,7 +45,11 @@
   const endpoint = location.origin + "/api/v1/webhooks/tasks";
   function name(id: string) {
     const list = lists.find((l) => l.id === id);
-    return list?.inbox ? (zh ? "收件箱" : "Inbox") : (list?.title ?? id);
+    return list?.inbox
+      ? zh
+        ? "个人空间"
+        : "Personal space"
+      : (list?.title ?? id);
   }
   async function run(path = "", body?: unknown, method?: string) {
     if (busy) return;
@@ -92,8 +96,8 @@
         {zh ? "发送 · 任务通知" : "Send · Task events"}
       </option>
     </select>
-    <select aria-label="List" bind:value={listId}>
-      <option value="">{zh ? "选择清单" : "Choose list"}</option>
+    <select aria-label={zh ? "空间" : "Space"} bind:value={listId}>
+      <option value="">{zh ? "选择空间" : "Choose space"}</option>
       {#each lists as list (list.id)}<option value={list.id}>
           {name(list.id)}
         </option>{/each}

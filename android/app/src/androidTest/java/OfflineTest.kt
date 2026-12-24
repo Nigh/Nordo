@@ -21,16 +21,57 @@ class OfflineTest {
         ui.onNodeWithText("+").performClick()
         ui.waitUntil(10000) { ui.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }
         ui.activityRule.scenario.recreate()
+        ui.waitUntil(10000) { ui.onAllNodesWithTag("tasks").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("tasks").performScrollToNode(hasText(title))
         ui.waitUntil(10000) { ui.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText(title).performTouchInput { swipeLeft() }
         val undo = ui.activity.getString(R.string.undo)
         ui.waitUntil(5000) { ui.onAllNodesWithText(undo).fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText(undo).performClick()
         ui.waitUntil(5000) { ui.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithContentDescription(ui.activity.getString(R.string.menu)).performClick()
+        ui.onNodeWithText(ui.activity.getString(R.string.planned)).performClick()
+        ui.waitUntil(5000) {
+            ui.onAllNodesWithText(ui.activity.getString(R.string.unscheduled), substring = true)
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        ui.onNodeWithTag("tasks").performScrollToNode(hasText(title))
+        ui.onNodeWithText(title).assertExists()
         val repo = Repo(ui.activity)
         runBlocking {
             val t = repo.store.all().single { it.title == title }
             Assert.assertTrue(repo.store.pending().isEmpty())
+            val tag = Item(title = uid(), listId = t.listId, entityType = "tag")
+            repo.write(tag)
+            val tagged =
+                t.copy(
+                    doing = true,
+                    myDayDate = null,
+                    tagIds = listOf(tag.id),
+                    steps = listOf(Step(title = "child", tagIds = listOf(tag.id))),
+                )
+            repo.write(tagged)
+            Assert.assertTrue(
+                repo.store
+                    .tasks(
+                        null,
+                        java.time.LocalDate.now().toString(),
+                        null,
+                        false,
+                        false,
+                        "",
+                        Int.MAX_VALUE,
+                    )
+                    .first()
+                    .any { it.id == t.id }
+            )
+            repo.write(tag, "delete")
+            val clean = repo.store.get(t.id)!!
+            Assert.assertTrue(clean.tagIds.isEmpty() && clean.steps.single().tagIds.isEmpty())
+            repo.write(clean.copy(notToDo = true))
+            Assert.assertFalse(repo.store.get(t.id)!!.doing)
+            repo.write(clean.copy(doing = false))
             repo.write(t, "complete")
             Assert.assertTrue(repo.store.get(t.id)!!.completed)
         }

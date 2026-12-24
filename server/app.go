@@ -108,6 +108,27 @@ func Open(dir, origin string) (*App, error) {
 		}
 	}
 	var n int
+	if err = db.QueryRow("select count(*) from settings where k='tagVersion'").Scan(&n); err != nil {
+		return nil, err
+	}
+	if n == 0 {
+		if v == 3 {
+			if _, err = a.Backup(); err != nil {
+				return nil, err
+			}
+		}
+		tx, e := db.Begin()
+		if e != nil {
+			return nil, e
+		}
+		if e = migrateTags(tx); e != nil {
+			tx.Rollback()
+			return nil, e
+		}
+		if e = tx.Commit(); e != nil {
+			return nil, e
+		}
+	}
 	if err = db.QueryRow("select count(*) from users").Scan(&n); err != nil {
 		return nil, err
 	}
@@ -330,7 +351,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "GET sync/state":
 		var epoch string
 		check(a.DB.QueryRow("select v from settings where k='epoch'").Scan(&epoch))
-		reply(w, M{"epoch": epoch, "generation": u.Generation})
+		reply(w, M{"epoch": epoch, "generation": u.Generation, "tagVersion": 1})
 	case "GET auth/me":
 		reply(w, u)
 	case "POST auth/logout":

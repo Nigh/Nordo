@@ -1074,10 +1074,10 @@ Web 使用统一的开源 SVG 图标集，Android 使用风格对应的 Material
 
 智能清单使用查询实现：
 
-- My Day 按个人日期过滤。
+- My Day 汇总个人当日记录和跨日 Doing。
 - Important 按重要标记过滤未完成任务。
-- Planned 查询存在截止日期的未完成任务。
-- All Tasks 汇总未删除任务。
+- Planned 查询所有活动任务，无截止日期的任务单独分区。
+- All Tasks 汇总未删除且未选择不做的任务。Not to Do 独立展示放弃的任务。
 - Completed 查询已完成任务。
 - Overdue 根据日期语义动态判断。
 
@@ -2167,3 +2167,13 @@ docs/
 - docs/logo 保存原始 SVG 和 PNG，哈希与源文件一致。替换 Web、PWA 和 Android 自适应图标，检查可裁剪图标的图形均在安全圆内。
 - 本地构建 linux/amd64 镜像并通过原 Compose 服务更新，镜像 ID 前缀 5ec3ce0d3e0c。容器健康，公网健康检查通过，四个线上图标与本地哈希一致。
 - make android-debug 和 APK 签名校验通过。因签名变更，按要求卸载后在 23049RAD8C 安装，APK 哈希一致。首次隐式启动未解析到入口，随后入口解析和 MainActivity 冷启动成功。未跑全量回归。
+
+### 标签和执行状态升级
+先更新契约与跨端日期样例，再扩展同步、导入、Room 和 Dexie 数据，最后验证两端交互及迁移。保留空间授权边界和未发送操作。
+
+- 实现标签实体、任务关联增删、子任务标签、Doing 和不做。服务端事务迁移保留共享、邀请和 Webhook 边界，旧库升级前备份。Android Room 2→3 保留旧表及待同步操作。
+- 两端使用 spec/strings.txt 对齐中英文，增加计划分区和按周期编辑，Web 常规与详情布局最大宽度分别为 1088px 和 1480px。
+- 排查并修正 Android 无日期筛选、分区标题导致的滚动偏移和切换视图后沿用旧位置。模拟器回归在同一批数据上验证创建、重开、删除撤销及无日期任务。
+- make test、make build、make test-integration 通过。Playwright 默认 Chromium 1260 未安装，设置 CHROME 为本机缓存 Chromium 1248，BROWSER=chromium。实测多种宽度、标签创建和移除、子任务、状态、月度规则、中英文、离线恢复、权限撤销、Compose 持久化、Android 仪器测试与跨设备同步。
+- 2026-12-24 沿用原 Compose 配置更新，升级前备份数据库并保留旧镜像。新镜像配置摘要前缀 dc3ea5e7480f，容器 healthy，数据库 check 和公网 readyz 通过，公网与本机 Web 资源哈希一致。
+- 23049RAD8C 覆盖安装因签名不匹配失败，按授权卸载并重装 debug APK，设备 APK 与本地 SHA-256 一致，MainActivity 冷启动成功。未登录账号验证真机同步。

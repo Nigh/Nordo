@@ -36,7 +36,7 @@ export function parseFile(data: string, csv: boolean, db: Local): Item[] {
       !validate(t.id) ||
       ids.has(t.id) ||
       !t.title?.trim() ||
-      !["task", "list", "personal"].includes(t.entityType)
+      !["task", "tag", "list", "personal"].includes(t.entityType)
     )
       throw Error("item");
     ids.add(t.id);
@@ -57,7 +57,7 @@ export async function importItems(db: Local, items: Item[]) {
     ]),
   );
   await db.transaction("rw", db.items, db.pending, async () => {
-    for (const type of ["list", "task", "personal"]) {
+    for (const type of ["list", "tag", "task", "personal"]) {
       for (const t of items.filter((i) => i.entityType === type)) {
         if (t.inbox || (await db.items.get(t.id))) continue;
         const id = map.get(t.id)!;
@@ -66,15 +66,17 @@ export async function importItems(db: Local, items: Item[]) {
           const task = await db.items.get(map.get(t.taskId!)!);
           if (!task) throw Error("task");
           await db.personal(task, {
+            doing: !!t.doing,
             myDayDate: t.myDayDate || null,
             reminder: t.reminder || null,
           });
           continue;
         }
-        if (type === "list") {
+        if (type === "list" || type === "tag") {
           await db.change(
             id,
             {
+              listId: type === "tag" ? map.get(t.listId) || db.user.Inbox : id,
               title: t.title,
               sortKey: t.sortKey,
               color: t.color,
@@ -82,7 +84,7 @@ export async function importItems(db: Local, items: Item[]) {
               group: t.group,
             },
             "create",
-            "list",
+            type,
           );
           continue;
         }
@@ -93,7 +95,13 @@ export async function importItems(db: Local, items: Item[]) {
             listId,
             title: t.title,
             notes: t.notes || "",
-            steps: t.steps || [],
+            notToDo: t.notToDo,
+            tagIds: t.tagIds?.map((x) => map.get(x)!),
+            steps:
+              t.steps?.map((s) => ({
+                ...s,
+                tagIds: s.tagIds?.map((x) => map.get(x)!),
+              })) || [],
             important: !!t.important,
             dueDate: t.dueDate || null,
             dueTime: t.dueTime || null,
@@ -104,12 +112,16 @@ export async function importItems(db: Local, items: Item[]) {
           "create",
         );
         if (
-          (t.myDayDate || t.reminder) &&
+          (t.doing || t.myDayDate || t.reminder) &&
           !items.some((p) => p.entityType === "personal" && p.taskId === t.id)
         ) {
           await db.personal(
             { ...t, id, listId },
-            { myDayDate: t.myDayDate || null, reminder: t.reminder || null },
+            {
+              doing: !!t.doing,
+              myDayDate: t.myDayDate || null,
+              reminder: t.reminder || null,
+            },
           );
         }
         if (t.completed) {

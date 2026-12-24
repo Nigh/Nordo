@@ -55,7 +55,7 @@ func validate(b M) {
 			require(ok && len(s) <= 65536, 422, k)
 		}
 	}
-	for _, k := range []string{"important", "completed"} {
+	for _, k := range []string{"important", "completed", "doing", "notToDo"} {
 		if b[k] != nil {
 			_, ok := b[k].(bool)
 			require(ok, 422, k)
@@ -77,6 +77,7 @@ func validate(b M) {
 			require(ok, 422, k)
 		}
 	}
+	require(b["notToDo"] != true || b["completed"] != true, 422, "status")
 	if v := b["steps"]; v != nil {
 		steps, ok := v.([]any)
 		require(ok && len(steps) <= 1000, 422, "steps")
@@ -128,6 +129,7 @@ func (a *App) mutate(u account, m Mutation) (result M) {
 	var body, versions, private string
 	var rev int
 	e = tx.QueryRow("select body,fields,revision,private from entities where id=?", m.EntityID).Scan(&body, &versions, &rev, &private)
+	hash := digest(enc(m))
 	fresh := e == sql.ErrNoRows
 	if fresh {
 		require(m.Operation == "create" && m.BaseVersion == 0, 409, "missing")
@@ -139,6 +141,7 @@ func (a *App) mutate(u account, m Mutation) (result M) {
 		case "task":
 			b["completed"] = false
 			b["important"] = false
+		case "tag":
 		case "personal":
 			private = u.ID
 		default:
@@ -148,12 +151,20 @@ func (a *App) mutate(u account, m Mutation) (result M) {
 		check(e)
 		check(json.Unmarshal([]byte(body), &b))
 		check(json.Unmarshal([]byte(versions), &fields))
+		if m.EntityType == "list" && b["entityType"] == "tag" && b["legacyList"] == true && b["listId"] == u.Inbox {
+			m.EntityType = "tag"
+		}
 		require(b["entityType"] == m.EntityType && (private == "" || private == u.ID), 403, "denied")
+	}
+	if fresh && (m.EntityType == "task" || m.EntityType == "personal") && legacyTag(tx, u, str(b["listId"])) {
+		if m.EntityType == "task" {
+			b["tagIds"] = []any{b["listId"]}
+		}
+		b["listId"] = u.Inbox
 	}
 	list := str(b["listId"])
 	r := role(tx, u.ID, list)
 	require(r != "" && (private != "" || r != "viewer") && (m.EntityType != "list" || r == "owner"), 403, "denied")
-	hash := digest(enc(m))
 	var previous, receipt string
 	e = tx.QueryRow("select digest,result from receipts where user=? and mutation=?", u.ID, m.MutationID).Scan(&previous, &receipt)
 	if e == nil {
@@ -177,24 +188,53 @@ func (a *App) mutate(u account, m Mutation) (result M) {
 	dirty := fresh
 	switch m.Operation {
 	case "create", "patch", "reorder", "move":
+		if m.EntityType == "task" && (m.Patch["addTags"] != nil || m.Patch["removeTags"] != nil) {
+			changeTags(b, m.Patch["addTags"], m.Patch["removeTags"])
+			fields["tagIds"] = -1
+			dirty = true
+		}
 		for k, v := range m.Patch {
+			if m.EntityType == "task" && (k == "addTags" || k == "removeTags") {
+				continue
+			}
 			if k == "listId" && fresh {
 				continue
 			}
 			allowed := " title sortKey color icon group "
 			if m.EntityType == "task" {
-				allowed = " title sortKey notes dueDate dueTime timeZone important recurrence steps listId "
+				allowed = " title sortKey notes dueDate dueTime timeZone important recurrence steps listId tagIds notToDo "
 			}
 			if private != "" {
-				allowed = " title taskId myDayDate reminder "
+				allowed = " title taskId myDayDate reminder doing "
 			}
 			require(k != "" && !strings.Contains(k, " ") && strings.Contains(allowed, " "+k+" "), 422, "field")
+			if k == "steps" && !fresh {
+				old := map[string]any{}
+				for _, step := range tagOwners(b)[1:] {
+					old[str(step["id"])] = step["tagIds"]
+				}
+				for _, step := range tagOwners(M{"steps": v})[1:] {
+					if tags := old[str(step["id"])]; tags != nil && step["tagIds"] == nil {
+						step["tagIds"] = tags
+					}
+				}
+			}
 			if enc(b[k]) == enc(v) {
 				continue
 			}
 			f := field(k)
 			if fields[f] > m.BaseVersion {
 				conflict[k] = v
+				continue
+			}
+			if k == "listId" && legacyTag(tx, u, str(v)) {
+				if list != u.Inbox {
+					conflict[k] = v
+					continue
+				}
+				changeTags(b, []any{v}, nil)
+				fields["tagIds"] = -1
+				dirty = true
 				continue
 			}
 			if k == "listId" {
@@ -223,11 +263,15 @@ func (a *App) mutate(u account, m Mutation) (result M) {
 			}
 			dirty = true
 		} else if !deleted {
+			if m.EntityType == "tag" {
+				unlinkTag(tx, b)
+			}
 			b["deletedAt"] = time.Now().UTC().Format(time.RFC3339Nano)
 			dirty = true
 		}
 	case "complete", "reopen":
 		require(m.EntityType == "task", 422, "kind")
+		require(b["notToDo"] != true, 409, "status")
 		done := m.Operation == "complete"
 		if b["completed"] != done {
 			require(fields["completed"] <= m.BaseVersion, 409, "completed")
@@ -261,8 +305,23 @@ func (a *App) mutate(u account, m Mutation) (result M) {
 			var n int
 			check(tx.QueryRow("select count(*) from entities where kind='task' and list=? and id=?", list, task).Scan(&n))
 			require(n == 1, 422, "task")
+			if b["doing"] == true {
+				check(tx.QueryRow("select count(*) from entities where id=? and (json_extract(body,'$.completed') or json_extract(body,'$.notToDo'))", task).Scan(&n))
+				require(n == 0, 409, "status")
+			}
+		}
+		if b["entityType"] == "task" && list != str(b["listId"]) {
+			for _, o := range tagOwners(b) {
+				delete(o, "tagIds")
+			}
 		}
 		validate(b)
+		if m.EntityType == "task" && (b["notToDo"] == true || b["completed"] == true) {
+			clearDoing(tx, m.EntityID)
+		}
+		if b["deletedAt"] == nil {
+			checkTags(tx, b)
+		}
 		save(tx, b, fields, private)
 	}
 	result = M{"entity": b, "conflicts": conflict}

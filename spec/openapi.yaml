@@ -910,6 +910,9 @@ components:
             type: integer
             minimum: 1
             maximum: 7
+        month: {type: integer, minimum: 0, maximum: 12}
+        ordinal: {type: integer, enum: [-1, 0, 1, 2, 3, 4, 5]}
+        weekday: {type: integer, minimum: 0, maximum: 7}
         monthDay:
           type: integer
           minimum: 0
@@ -932,6 +935,9 @@ components:
           format: uuid
         title:
           type: string
+        tagIds:
+          type: array
+          items: {type: string, format: uuid}
         completed:
           type: boolean
       required:
@@ -951,6 +957,7 @@ components:
           enum:
           - task
           - list
+          - tag
           - personal
         version:
           type: integer
@@ -963,6 +970,9 @@ components:
           type: string
         important:
           type: boolean
+        tagIds:
+          type: array
+          items: {type: string, format: uuid}
         completed:
           type: boolean
         completedAt:
@@ -981,6 +991,8 @@ components:
           type:
           - string
           - 'null'
+        doing: {type: boolean, description: Personal execution state}
+        notToDo: {type: boolean, description: Shared task state}
         myDayDate:
           type:
           - string
@@ -1047,6 +1059,7 @@ components:
           enum:
           - task
           - list
+          - tag
           - personal
         operation:
           enum:
@@ -1063,6 +1076,9 @@ components:
           minimum: 0
         patch:
           type: object
+          properties:
+            addTags: {type: array, items: {type: string, format: uuid}}
+            removeTags: {type: array, items: {type: string, format: uuid}}
       required:
       - mutationId
       - deviceId
@@ -1139,6 +1155,7 @@ components:
     State:
       type: object
       properties:
+        tagVersion: {type: integer, minimum: 1}
         epoch:
           type: string
         generation:
