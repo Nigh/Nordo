@@ -5,6 +5,7 @@
   import { registerSW } from "virtual:pwa-register";
   import { Temporal } from "@js-temporal/polyfill";
   import {
+    Ban,
     Sun,
     Moon,
     Languages,
@@ -26,6 +27,8 @@
     GripVertical,
   } from "@lucide/svelte";
   import {
+    firstDate,
+    next,
     Local,
     api,
     today,
@@ -46,10 +49,12 @@
     ["planned", CalendarDays],
     ["all_tasks", List],
     ["completed", CheckCircle],
+    ["not_todo", Ban],
     ["overdue", Clock],
     ["suggestions", Lightbulb],
   ] as const;
-  let zh = $state((localStorage.lang || navigator.language).startsWith("zh"));
+  let language = $state(localStorage.lang || "");
+  let zh = $derived((language || navigator.language).startsWith("zh"));
   let dark = $state(
     localStorage.mode
       ? localStorage.mode === "dark"
@@ -59,7 +64,8 @@
     return strings[k][zh ? 1 : 0];
   }
   $effect(() => {
-    document.documentElement.lang = localStorage.lang = zh ? "zh-CN" : "en";
+    localStorage.lang = language;
+    document.documentElement.lang = zh ? "zh-CN" : "en";
     document.documentElement.dataset.theme = dark ? "xianii" : "xianii-light";
     localStorage.mode = dark ? "dark" : "light";
   });
@@ -107,7 +113,10 @@
     pending = $state(0),
     lastSync = $state("");
   $effect(() => {
-    if (view || query) limit = 100;
+    if (view || query) {
+      limit = 100;
+      collapsed = [];
+    }
   });
   const lists = $derived(
     items
@@ -129,7 +138,20 @@
         .map((i) => [i.taskId, i]),
     ),
   );
-  const selected = $derived(lists.find((i) => i.id === view));
+  const tags = $derived(
+    items
+      .filter(
+        (t) => t.entityType === "tag" && !t.deletedAt && listIds.has(t.listId),
+      )
+      .sort(
+        (a, b) => (a.group || "").localeCompare(b.group || "") || order(a, b),
+      ),
+  );
+  const selectedTag = $derived(
+    query.trim() ? undefined : tags.find((t) => t.id === view),
+  );
+  const selected = $derived([...lists, ...tags].find((i) => i.id === view));
+  let collapsed = $state<Key[]>([]);
   const filtered = $derived.by(() => {
     const q = query.trim().toLowerCase();
     return tasks
@@ -139,14 +161,22 @@
             .join(" ")
             .toLowerCase()
             .includes(q);
+        if (t.notToDo) return view === "not_todo";
+        if (view === "not_todo") return false;
+        if (view === "untagged") return !t.tagIds?.length;
+        if (selectedTag)
+          return (
+            t.tagIds?.includes(view) ||
+            t.steps?.some((s) => s.tagIds?.includes(view))
+          );
         const mine = personal.get(t.id)?.myDayDate;
         switch (view) {
           case "day":
-            return mine === day;
+            return mine === day || (personal.get(t.id)?.doing && !t.completed);
           case "important":
             return t.important && !t.completed;
           case "planned":
-            return t.dueDate && !t.completed;
+            return !t.completed;
           case "all_tasks":
             return true;
           case "completed":
@@ -156,6 +186,7 @@
           case "suggestions":
             return (
               !t.completed &&
+              !personal.get(t.id)?.doing &&
               mine !== day &&
               (mine ===
                 Temporal.PlainDate.from(day).subtract({ days: 1 }).toString() ||
@@ -169,22 +200,130 @@
         }
       })
       .sort(
-        (a, b) => Number(!!a.completed) - Number(!!b.completed) || order(a, b),
+        (a, b) =>
+          (!q && view === "planned"
+            ? Number(overdue(b)) - Number(overdue(a)) ||
+              (a.dueDate || "9999-99-99").localeCompare(
+                b.dueDate || "9999-99-99",
+                "en",
+                { ignorePunctuation: false },
+              ) ||
+              (a.dueTime || "").localeCompare(b.dueTime || "")
+            : !q && view === "day"
+              ? Number(!!personal.get(b.id)?.doing && !b.completed) -
+                Number(!!personal.get(a.id)?.doing && !a.completed)
+              : 0) ||
+          Number(!!a.completed) - Number(!!b.completed) ||
+          order(a, b),
       );
   });
+  const groups = $derived(filtered.map(section));
   function order(a: Item, b: Item) {
     return (
       (a.sortKey || "").localeCompare(b.sortKey || "") ||
       a.id.localeCompare(b.id)
     );
   }
+  function section(t: Item): Key | undefined {
+    if (query) return;
+    if (view === "day")
+      return personal.get(t.id)?.doing && !t.completed
+        ? "doing"
+        : "today_label";
+    if (view !== "planned") return;
+    if (!t.dueDate) return "unscheduled";
+    if (overdue(t)) return "overdue";
+    const days = Temporal.PlainDate.from(day).until(t.dueDate).days;
+    return days === 0
+      ? "today_label"
+      : days === 1
+        ? "tomorrow"
+        : days <= 7
+          ? "week_ahead"
+          : "later";
+  }
+  let tagQuery = $state(""),
+    tagTarget = $state(""),
+    doing = $state(false),
+    offset = $state(0),
+    clock = $state(""),
+    start = $state("");
+  const owner = $derived(
+    tagTarget ? edit?.steps?.find((x) => x.id === tagTarget) : edit,
+  );
+  function toggleTag(id: string) {
+    if (owner)
+      owner.tagIds = owner.tagIds?.includes(id)
+        ? owner.tagIds.filter((x) => x !== id)
+        : [...(owner.tagIds || []), id];
+  }
+  async function createTag() {
+    if (!edit || !tagQuery.trim()) return;
+    const id = crypto.randomUUID();
+    const match = tags.find(
+      (x) =>
+        x.listId === edit?.listId &&
+        x.title.toLowerCase() === tagQuery.trim().toLowerCase(),
+    );
+    if (!match)
+      await db!.change(
+        id,
+        {
+          title: tagQuery.trim(),
+          listId: edit.listId,
+          sortKey: String(Date.now()),
+        },
+        "create",
+        "tag",
+      );
+    if (!owner?.tagIds?.includes(match?.id || id)) toggleTag(match?.id || id);
+    tagQuery = "";
+    void sync();
+  }
+  const rule = $derived(edit?.recurrence);
+  function moveStep(i: number, by: number) {
+    if (!edit?.steps) return;
+    const [step] = edit.steps.splice(i, 1);
+    edit.steps.splice(i + by, 0, step);
+  }
+  function dates(t: Item, anchor: string): string[] {
+    if (!t.recurrence || !anchor) return [];
+    const r = t.recurrence;
+    try {
+      if (
+        r.endDate &&
+        Temporal.PlainDate.from(r.endDate).toString() !== r.endDate
+      )
+        return [];
+      let d: string | null = firstDate(anchor, r);
+      if (
+        !original?.recurrence &&
+        d === day &&
+        t.dueTime &&
+        Temporal.Now.plainTimeISO().toString().slice(0, 5) > t.dueTime
+      )
+        d = next(d, { ...r, basis: "scheduled" });
+      const out: string[] = [];
+      while (d && out.length < 3 && (!r.endDate || d <= r.endDate)) {
+        out.push(d);
+        d = next(d, { ...r, basis: "scheduled" });
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  }
   function label(l: Item) {
     return l.inbox ? tr("inbox") : l.title;
   }
   function show(e: unknown) {
     error =
-      tr("failed") +
-      (e instanceof Error && /^\d+$/.test(e.message) ? " · " + e.message : "");
+      e instanceof Error && e.message === "upgrade"
+        ? tr("upgrade")
+        : tr("failed") +
+          (e instanceof Error && /^\d+$/.test(e.message)
+            ? " · " + e.message
+            : "");
   }
   async function sync() {
     if (!db) return;
@@ -198,10 +337,11 @@
     try {
       await db.sync();
       failures = 0;
-      lastSync = new Date().toLocaleString();
+      lastSync = new Date().toLocaleString(zh ? "zh-CN" : "en");
       status = "synced";
     } catch (e) {
       status = "offline";
+      if (e instanceof Error && e.message === "upgrade") show(e);
       if (
         e instanceof TypeError ||
         (e instanceof Error && /^(429|5..)$/.test(e.message))
@@ -247,6 +387,11 @@
       ]),
     ).subscribe(([a, b, n]) => {
       items = a;
+      if (!(view in strings) && !a.some((t) => t.id === view && !t.deletedAt)) {
+        view = "untagged";
+        checked = [];
+        edit = undefined;
+      }
       conflicts = b;
       pending = n;
     });
@@ -341,7 +486,9 @@
       if (!local || alertTask) return;
       for (const pref of personal.values()) {
         if (!pref.reminder || Date.parse(pref.reminder) > Date.now()) continue;
-        const task = tasks.find((t) => t.id === pref.taskId && !t.completed);
+        const task = tasks.find(
+          (t) => t.id === pref.taskId && !t.completed && !t.notToDo,
+        );
         if (!task) continue;
         const key = "shown/" + task.id;
         if ((await local.meta.get(key))?.value === pref.reminder) continue;
@@ -381,7 +528,7 @@
         owner = user,
         active = view;
       const title = draft.trim();
-      const listId = selected?.id || owner.Inbox;
+      const listId = selected?.listId || owner.Inbox;
       await local.transaction("rw", local.items, local.pending, async () => {
         await local.change(
           id,
@@ -390,13 +537,18 @@
             listId,
             sortKey: Date.now().toString(),
             important: active === "important",
+            tagIds: selectedTag ? [selectedTag.id] : [],
           },
           "create",
         );
         if (active === "day")
           await local.personal({ id, listId } as Item, { myDayDate: day });
       });
-      if (active !== "day" && !selected && active !== "important")
+      if (
+        !["planned", "untagged", "day"].includes(active) &&
+        !selected &&
+        active !== "important"
+      )
         view = "all_tasks";
       draft = "";
       query = "";
@@ -406,12 +558,28 @@
     }
   }
   async function remove(ids: string[]) {
+    if (
+      ids.some((id) => tags.some((t) => t.id === id)) &&
+      !(await ask(
+        tr("tag_delete") +
+          " (" +
+          tasks.filter(
+            (t) =>
+              t.tagIds?.includes(ids[0]) ||
+              t.steps?.some((x) => x.tagIds?.includes(ids[0])),
+          ).length +
+          ")",
+      ))
+    )
+      return;
     if (ids.some((id) => listIds.has(id)) && !(await ask(tr("confirm_delete"))))
       return;
+    const undoable = ids.filter((id) => !tags.some((t) => t.id === id));
+    if (ids.includes(view)) view = "untagged";
     for (const id of ids) await change(id, {}, "delete");
     checked = [];
     edit = undefined;
-    undo = ids;
+    undo = undoable;
     clearTimeout(timer);
     timer = window.setTimeout(() => (undo = []), 8000);
   }
@@ -422,6 +590,19 @@
   function begin(t: Item) {
     original = items.find((i) => i.id === t.id);
     edit = structuredClone(t);
+    tagQuery = tagTarget = "";
+    doing = !!personal.get(t.id)?.doing && !t.completed;
+    start = t.dueDate || day;
+    clock = "";
+    offset = 0;
+    const at = personal.get(t.id)?.reminder;
+    if (at && t.dueDate) {
+      const dt = Temporal.Instant.from(at).toZonedDateTimeISO(
+        t.recurrence?.timeZone || Temporal.Now.timeZoneId(),
+      );
+      clock = dt.toPlainTime().toString().slice(0, 5);
+      offset = dt.toPlainDate().until(t.dueDate).days;
+    }
     step = "";
     prefs = false;
   }
@@ -433,6 +614,25 @@
     const t = $state.snapshot(edit);
     const old = original;
     if (t.entityType === "task") {
+      if (t.recurrence) {
+        if (
+          clock &&
+          (!Number.isInteger(offset) || offset < 0 || offset > 9999)
+        ) {
+          error = tr("invalid");
+          return;
+        }
+        const first = dates(t, start)[0];
+        if (
+          !first ||
+          (t.recurrence.interval || 1) > 999 ||
+          (t.recurrence.interval ?? 1) < 1
+        ) {
+          error = tr("invalid");
+          return;
+        }
+        t.dueDate = first;
+      }
       if (!t.dueDate) {
         t.dueDate = null;
         t.dueTime = null;
@@ -447,13 +647,26 @@
         t.recurrence.endDate ||= null;
       }
       if (t.dueTime && !t.timeZone) t.timeZone = Temporal.Now.timeZoneId();
-      if (
-        t.recurrence &&
-        t.dueDate &&
-        (!t.recurrence.monthDay || t.dueDate !== old?.dueDate)
-      )
-        t.recurrence.monthDay = Number(t.dueDate.slice(-2));
     }
+    if (t.entityType === "tag") {
+      t.title = t.title.trim();
+      if (
+        tags.some(
+          (x) =>
+            x.id !== t.id &&
+            x.listId === t.listId &&
+            x.title.toLowerCase() === t.title.toLowerCase(),
+        )
+      ) {
+        error = tr("invalid");
+        return;
+      }
+    }
+    const expired =
+      old?.notToDo &&
+      !t.notToDo &&
+      Date.parse(personal.get(t.id)?.reminder || "") < Date.now();
+    if (expired && !(await ask(tr("past_reminder")))) return;
     const patch = Object.fromEntries(
       Object.entries(t).filter(
         ([k, v]) =>
@@ -469,7 +682,28 @@
           old ? "patch" : "create",
           t.entityType,
           old?.version || undefined,
+          old?.tagIds || [],
         );
+      if (t.entityType === "task") {
+        const pref = personal.get(t.id);
+        const reminder = expired
+          ? null
+          : t.recurrence && t.dueDate
+            ? clock
+              ? Temporal.PlainDate.from(t.dueDate)
+                  .subtract({ days: offset || 0 })
+                  .toZonedDateTime({
+                    timeZone:
+                      t.recurrence.timeZone || Temporal.Now.timeZoneId(),
+                    plainTime: clock,
+                  })
+                  .toInstant()
+                  .toString()
+              : null
+            : pref?.reminder;
+        if (!!pref?.doing !== doing || reminder !== pref?.reminder)
+          await db!.personal(t, { doing: doing && !t.notToDo, reminder });
+      }
       edit = undefined;
       void sync();
     } catch (e) {
@@ -516,7 +750,8 @@
       menu = true;
       setTimeout(() => search?.focus(), 0);
     }
-    if (e.key === "Enter" && edit?.entityType === "task") toggle(edit);
+    if (e.key === "Enter" && edit?.entityType === "task" && !edit.notToDo)
+      toggle(edit);
     if (
       e.key === "z" &&
       !(
@@ -553,7 +788,12 @@
     URL.revokeObjectURL(link.href);
   }
   async function shift(item: Item, by: number) {
-    const group = item.entityType === "list" ? lists : filtered;
+    const group =
+      item.entityType === "list"
+        ? lists
+        : item.entityType === "tag"
+          ? tags
+          : filtered;
     const other = group[group.findIndex((t) => t.id === item.id) + by];
     if (!other) return;
     await change(item.id, { sortKey: other.sortKey || "0000000000000" });
@@ -706,22 +946,73 @@
           }}
         />
       </label>
-      {#each nav as [id, Icon] (id)}
+      <div class="scroll">
+        {#each nav as [id, Icon] (id)}
+          <button
+            class={{ active: !query && view === id }}
+            onclick={() => {
+              query = "";
+              checked = [];
+              menu = false;
+              view = id;
+              edit = undefined;
+            }}
+          >
+            <Icon size={18} />{tr(id)}
+          </button>
+        {/each}
+        <hr />
+        <h3>{tr("tags")}</h3>
         <button
-          class={{ active: !query && view === id }}
+          class={{ active: view === "untagged" }}
           onclick={() => {
+            view = "untagged";
+            menu = false;
             query = "";
             checked = [];
-            menu = false;
-            view = id;
             edit = undefined;
           }}
         >
-          <Icon size={18} />{tr(id)}
+          # {tr("untagged")}
         </button>
-      {/each}
-      <hr />
-      <div class="scroll">
+        {#each tags as tag, i (tag.id)}
+          {#if tag.group && tags[i - 1]?.group !== tag.group}<h3>
+              {tag.group}
+            </h3>{/if}
+          <button
+            class={{ active: view === tag.id }}
+            onclick={() => {
+              view = tag.id;
+              menu = false;
+              query = "";
+              checked = [];
+              edit = undefined;
+            }}
+          >
+            <span style:color={tag.color || "inherit"}>
+              {tag.icon || "#"}
+            </span>{tag.title}{#if tag.listId !== user.Inbox}<small>
+                {lists.find((l) => l.id === tag.listId)?.title}
+              </small>{/if}
+          </button>
+        {/each}
+        <button
+          onclick={() => {
+            begin({
+              id: crypto.randomUUID(),
+              entityType: "tag",
+              title: "",
+              listId: selected?.listId || user!.Inbox,
+              version: 0,
+              sortKey: String(Date.now()),
+            });
+            menu = false;
+          }}
+        >
+          <Plus size={18} />{tr("new_tag")}
+        </button>
+        <hr />
+        <h3>{tr("spaces")}</h3>
         {#each lists as l, i (l.id)}
           {#if l.group && lists[i - 1]?.group !== l.group}<h3>
               {l.group}
@@ -778,7 +1069,11 @@
           <Menu />
         </button>
         <h1>
-          {query ? tr("search") : selected ? label(selected) : tr(view as Key)}
+          {query
+            ? tr("search")
+            : selected
+              ? label(selected)
+              : tr(view in strings ? (view as Key) : "untagged")}
         </h1>
         {#if selected && !selected.inbox}<button
             onclick={() => begin(selected!)}
@@ -824,52 +1119,123 @@
         </section>
       {/if}
       <div class="scroll">
-        {#each filtered.slice(0, limit) as t (t.id)}
-          <div
-            class={["task", { done: t.completed, active: t.id === edit?.id }]}
-            role="group"
-            draggable="true"
-            ondragstart={() => (drag = t.id)}
-            ondragover={(e) => e.preventDefault()}
-            ondrop={() => move(t.id)}
-          >
-            <label class="grip">
-              <GripVertical size={14} /><input
-                type="checkbox"
-                aria-label={t.title}
-                value={t.id}
-                bind:group={checked}
-              />
-            </label>
-            <input
-              type="checkbox"
-              class="completion"
-              checked={!!t.completed}
-              onchange={() => toggle(t)}
-              aria-label={tr("done") + " " + t.title}
-            />
-            <button class="name" onclick={() => begin(t)}>
-              <span>{t.title}</span>
-              {#if t.dueDate || t.steps?.length || t.recurrence}<small
-                  class={{ late: overdue(t) }}
-                >
-                  {t.dueDate || ""}
-                  {t.dueTime || ""}
-                  {t.recurrence ? "↻" : ""}
-                  {t.steps?.length
-                    ? t.steps.filter((s) => s.completed).length +
-                      "/" +
-                      t.steps.length
-                    : ""}
-                </small>{/if}
-            </button>
+        {#each filtered.slice(0, limit) as t, i (t.id)}
+          {#if groups[i] && groups[i - 1] !== groups[i]}
             <button
-              onclick={() => change(t.id, { important: !t.important })}
-              aria-label={tr("important")}
+              class="section"
+              aria-expanded={!collapsed.includes(groups[i]!)}
+              onclick={() => {
+                const key = groups[i]!;
+                collapsed = collapsed.includes(key)
+                  ? collapsed.filter((x) => x !== key)
+                  : [...collapsed, key];
+              }}
             >
-              <Star size={19} fill={t.important ? "currentColor" : "none"} />
-            </button>
-          </div>
+              {collapsed.includes(groups[i]!) ? "▸" : "▾"}
+              {tr(groups[i]!)} · {groups.filter((x) => x === groups[i]).length}
+            </button>{/if}
+          {#if !groups[i] || !collapsed.includes(groups[i]!)}
+            <div
+              class={[
+                "task",
+                {
+                  undated: groups[i] === "unscheduled",
+                  done: t.completed,
+                  active: t.id === edit?.id,
+                },
+              ]}
+              role="group"
+              draggable="true"
+              ondragstart={() => (drag = t.id)}
+              ondragover={(e) => e.preventDefault()}
+              ondrop={() => move(t.id)}
+            >
+              {#if !selectedTag || t.tagIds?.includes(view)}<label class="grip">
+                  <GripVertical size={14} /><input
+                    type="checkbox"
+                    aria-label={t.title}
+                    value={t.id}
+                    bind:group={checked}
+                  />
+                </label>
+                <input
+                  type="checkbox"
+                  class="completion"
+                  disabled={t.notToDo}
+                  checked={!!t.completed}
+                  onchange={() => toggle(t)}
+                  aria-label={tr("done") + " " + t.title}
+                />
+                <button class="name" onclick={() => begin(t)}>
+                  {#if !selectedTag || t.tagIds?.includes(view)}<span>
+                      {t.title}
+                    </span>{/if}
+                  <small class="chips">
+                    {#if t.notToDo}{tr(
+                        "not_todo",
+                      )}{:else if personal.get(t.id)?.doing && !t.completed}{tr(
+                        "doing",
+                      )}{/if}
+                    {#each tags
+                      .filter((x) => t.tagIds?.includes(x.id))
+                      .slice(0, 2) as tag (tag.id)}<b>#{tag.title}</b>{/each}
+                    {#if (t.tagIds?.length || 0) > 2}+{t.tagIds!.length -
+                        2}{/if}
+                  </small>
+                  {#if t.dueDate || t.steps?.length || t.recurrence}<small
+                      class={{ late: overdue(t) }}
+                    >
+                      {t.dueDate || ""}
+                      {t.dueTime || ""}
+                      {t.recurrence ? "↻" : ""}
+                      {t.steps?.length
+                        ? t.steps.filter((s) => s.completed).length +
+                          "/" +
+                          t.steps.length
+                        : ""}
+                    </small>{/if}
+                </button>
+                <button
+                  onclick={() => change(t.id, { important: !t.important })}
+                  aria-label={tr("important")}
+                >
+                  <Star
+                    size={19}
+                    fill={t.important ? "currentColor" : "none"}
+                  />
+                </button>
+              {/if}
+            </div>
+            {#if selectedTag}
+              {#each t.steps?.filter( (s) => s.tagIds?.includes(view) ) || [] as child (child.id)}
+                <div class="child">
+                  <input
+                    class="completion"
+                    type="checkbox"
+                    aria-label={tr("done") + " " + child.title}
+                    checked={child.completed}
+                    onchange={() =>
+                      change(t.id, {
+                        steps: t.steps?.map((s) =>
+                          s.id === child.id
+                            ? { ...s, completed: !s.completed }
+                            : s,
+                        ),
+                      })}
+                  />
+                  <button
+                    class="name"
+                    onclick={() => {
+                      begin(t);
+                      tagTarget = child.id;
+                    }}
+                  >
+                    ↳ {child.title} <small>· {t.title}</small>
+                  </button>
+                </div>
+              {/each}
+            {/if}
+          {/if}
         {:else}<div class="empty">
             <CheckCircle size={36} />{tr("empty")}
           </div>{/each}
@@ -918,7 +1284,29 @@
             bind:value={edit.title}
           />
           {#if edit.entityType === "task"}
-            <select class="select" bind:value={edit.listId}>
+            {#if !edit.completed}<div class="chips">
+                {#each ["todo", "doing", "not_todo"] as status (status)}
+                  <button
+                    aria-pressed={status ===
+                      (edit.notToDo ? "not_todo" : doing ? "doing" : "todo")}
+                    onclick={() => {
+                      doing = status === "doing";
+                      edit!.notToDo = status === "not_todo";
+                    }}
+                  >
+                    {tr(status as Key)}
+                  </button>
+                {/each}
+              </div>{/if}
+            <select
+              class="select"
+              aria-label={tr("spaces")}
+              bind:value={edit.listId}
+              onchange={() => {
+                edit!.tagIds = [];
+                edit!.steps?.forEach((s) => (s.tagIds = []));
+              }}
+            >
               {#each lists as l (l.id)}<option value={l.id}>
                   {label(l)}
                 </option>{/each}
@@ -938,20 +1326,81 @@
               <Sun size={18} />{tr("day")}
               {personal.get(edit.id)?.myDayDate === day ? "✓" : ""}
             </button>
-            {#each edit.steps || [] as s (s.id)}<label>
-                <input type="checkbox" bind:checked={s.completed} /><input
-                  class="input"
-                  bind:value={s.title}
-                /><button
+            <strong>
+              {tr("tags")} · {tagTarget
+                ? owner === edit
+                  ? ""
+                  : edit.steps?.find((x) => x.id === tagTarget)?.title
+                : edit.title}
+            </strong>
+            <div class="chips">
+              {#if tagTarget}<button onclick={() => (tagTarget = "")}>
+                  ↩ {edit.title}
+                </button>{/if}
+              {#each tags.filter((x) => x.listId === edit?.listId && x.title
+                    .toLowerCase()
+                    .includes(tagQuery.trim().toLowerCase())) as tag (tag.id)}
+                <button
+                  aria-pressed={!!owner?.tagIds?.includes(tag.id)}
+                  onclick={() => toggleTag(tag.id)}
+                >
+                  #{tag.title}
+                </button>{/each}
+            </div>
+            <form
+              onsubmit={(e) => {
+                e.preventDefault();
+                void createTag().catch(show);
+              }}
+            >
+              <input
+                aria-label={tr("tag_search")}
+                placeholder={tr("tag_search")}
+                bind:value={tagQuery}
+              /><button disabled={!tagQuery.trim()} aria-label={tr("new_tag")}>
+                <Plus size={18} />
+              </button>
+            </form>
+            <strong>{tr("steps")}</strong>
+            {#each edit.steps || [] as s, i (s.id)}<div class="step">
+                {#if edit.steps!.length > 1}<button
+                    disabled={!i}
+                    aria-label={tr("sort_up")}
+                    onclick={() => moveStep(i, -1)}
+                  >
+                    ↑
+                  </button><button
+                    disabled={i === edit.steps!.length - 1}
+                    aria-label={tr("sort_down")}
+                    onclick={() => moveStep(i, 1)}
+                  >
+                    ↓
+                  </button>{/if}
+                <input
+                  type="checkbox"
+                  aria-label={tr("done") + " " + s.title}
+                  bind:checked={s.completed}
+                /><input class="input" bind:value={s.title} /><button
+                  aria-label={tr("tags") + " " + s.title}
+                  aria-pressed={tagTarget === s.id}
+                  onclick={() => {
+                    tagTarget = tagTarget === s.id ? "" : s.id;
+                    tagQuery = "";
+                  }}
+                >
+                  # {s.tagIds?.length || 0}
+                </button><button
                   aria-label={tr("delete_task") + " " + s.title}
-                  onclick={() =>
-                    (edit!.steps = edit!.steps?.filter(
+                  onclick={() => {
+                    if (tagTarget === s.id) tagTarget = "";
+                    edit!.steps = edit!.steps?.filter(
                       (step) => step.id !== s.id,
-                    ))}
+                    );
+                  }}
                 >
                   ×
                 </button>
-              </label>{/each}
+              </div>{/each}
             <form
               onsubmit={(e) => {
                 e.preventDefault();
@@ -971,31 +1420,50 @@
               />
             </form>
             <label>
-              {tr("due")}<input type="date" bind:value={edit.dueDate} />
+              {#if edit.recurrence}<details>
+                  <summary>{tr("start_date")} · {start}</summary><input
+                    type="date"
+                    bind:value={start}
+                  />
+                </details>{:else}{tr("due")}<input
+                  type="date"
+                  bind:value={edit.dueDate}
+                />{/if}
             </label>
             <label>
               {tr("time")}<input type="time" bind:value={edit.dueTime} />
             </label>
             <label>
-              {tr("reminder")}<input
-                type="datetime-local"
-                value={personal.get(edit.id)?.reminder
-                  ? Temporal.Instant.from(personal.get(edit.id)!.reminder!)
-                      .toZonedDateTimeISO(Temporal.Now.timeZoneId())
-                      .toPlainDateTime()
-                      .toString()
-                      .slice(0, 16)
-                  : ""}
-                onchange={async (e) => {
-                  await db!.personal(edit!, {
-                    reminder: e.currentTarget.value
-                      ? new Date(e.currentTarget.value).toISOString()
-                      : null,
-                  });
-                  void sync();
-                }}
-              />
+              {tr("reminder")}{#if edit.recurrence}<input
+                  type="time"
+                  bind:value={clock}
+                />{:else}<input
+                  type="datetime-local"
+                  value={personal.get(edit.id)?.reminder
+                    ? Temporal.Instant.from(personal.get(edit.id)!.reminder!)
+                        .toZonedDateTimeISO(Temporal.Now.timeZoneId())
+                        .toPlainDateTime()
+                        .toString()
+                        .slice(0, 16)
+                    : ""}
+                  onchange={async (e) => {
+                    await db!.personal(edit!, {
+                      reminder: e.currentTarget.value
+                        ? new Date(e.currentTarget.value).toISOString()
+                        : null,
+                    });
+                    void sync();
+                  }}
+                />
+              {/if}
             </label>
+            {#if edit.recurrence && clock}<label>
+                {tr("days_before")}<input
+                  type="number"
+                  min="0"
+                  bind:value={offset}
+                />
+              </label>{/if}
             <small>{tr("active_only")}</small>
             <label>
               {tr("repeat")}<select
@@ -1005,7 +1473,13 @@
                   edit!.recurrence =
                     frequency === "none"
                       ? null
-                      : { frequency, timeZone: Temporal.Now.timeZoneId() };
+                      : {
+                          frequency,
+                          interval: 1,
+                          monthDay: Number((edit!.dueDate || day).slice(-2)),
+                          timeZone: Temporal.Now.timeZoneId(),
+                        };
+                  start = edit!.dueDate || day;
                   if (frequency !== "none") edit!.dueDate ||= day;
                 }}
               >
@@ -1016,7 +1490,7 @@
                   </option>{/each}
               </select>
             </label>
-            {#if edit.recurrence}
+            {#if edit.recurrence && rule}
               <input
                 class="input"
                 aria-label={tr("interval")}
@@ -1026,12 +1500,105 @@
                 max="999"
                 bind:value={edit.recurrence.interval}
               />
+
+              {#if rule.frequency === "yearly"}<label>
+                  {tr("month_label")}<select
+                    value={rule.month || Number(start.slice(5, 7))}
+                    onchange={(e) =>
+                      (rule.month = Number(e.currentTarget.value))}
+                  >
+                    {#each Array.from({ length: 12 }, (_, i) => i + 1) as m (m)}<option
+                        value={m}
+                      >
+                        {m}
+                      </option>{/each}
+                  </select>
+                </label>{/if}
+              {#if ["monthly", "yearly"].includes(rule.frequency)}
+                <label>
+                  {tr("repeat")}<select
+                    value={rule.ordinal
+                      ? "ordinal"
+                      : rule.lastDayOfMonth
+                        ? "last_day"
+                        : "month_day"}
+                    onchange={(e) => {
+                      rule.ordinal =
+                        e.currentTarget.value === "ordinal" ? 1 : 0;
+                      rule.weekday = 1;
+                      rule.lastDayOfMonth =
+                        e.currentTarget.value === "last_day";
+                    }}
+                  >
+                    {#each ["month_day", "last_day", "ordinal"] as key (key)}<option
+                        value={key}
+                      >
+                        {tr(key as Key)}
+                      </option>{/each}
+                  </select>
+                </label>
+                {#if rule.ordinal}<div class="chips">
+                    <select
+                      aria-label={tr("ordinal")}
+                      bind:value={rule.ordinal}
+                    >
+                      {#each [1, 2, 3, 4, 5, -1] as n (n)}<option value={n}>
+                          {n === -1 ? tr("last_week") : n}
+                        </option>{/each}
+                    </select>
+                    <select aria-label={tr("weekly")} bind:value={rule.weekday}>
+                      {#each [1, 2, 3, 4, 5, 6, 7] as n (n)}<option value={n}>
+                          {new Intl.DateTimeFormat(zh ? "zh-CN" : "en", {
+                            weekday: "long",
+                          }).format(new Date(2024, 0, n))}
+                        </option>{/each}
+                    </select>
+                  </div>
+                {:else if !rule.lastDayOfMonth}<label>
+                    {tr("month_day")}<input
+                      type="number"
+                      min="1"
+                      max="31"
+                      bind:value={rule.monthDay}
+                    />
+                  </label>{/if}
+              {/if}
               <label>
-                {tr("end_date")}<input
-                  type="date"
-                  bind:value={edit.recurrence.endDate}
-                />
+                {tr("end_date")}
+                {#if rule.frequency === "monthly"}<input
+                    type="month"
+                    value={rule.endDate?.slice(0, 7) || ""}
+                    onchange={(e) => {
+                      const m = e.currentTarget.value;
+                      rule.endDate = m
+                        ? Temporal.PlainYearMonth.from(m)
+                            .toPlainDate({
+                              day: Temporal.PlainYearMonth.from(m).daysInMonth,
+                            })
+                            .toString()
+                        : null;
+                    }}
+                  />
+                {:else if rule.frequency === "yearly"}<input
+                    type="number"
+                    min="1"
+                    max="9999"
+                    placeholder={tr("forever")}
+                    value={rule.endDate?.slice(0, 4) || ""}
+                    onchange={(e) =>
+                      (rule.endDate = e.currentTarget.value
+                        ? e.currentTarget.value + "-12-31"
+                        : null)}
+                  />
+                {:else}<input type="date" bind:value={rule.endDate} />{/if}
               </label>
+              <small>
+                {tr("next_three")}
+                {rule.basis === "completed" ? "(" + tr("estimate") + ")" : ""} · {dates(
+                  edit,
+                  start,
+                ).join(" · ") || tr("invalid")}
+              </small>
               <label>
                 {tr("from_completion")}<input
                   type="checkbox"
@@ -1042,12 +1609,6 @@
                       : "scheduled")}
                 />
               </label>
-              {#if edit.recurrence.frequency === "monthly"}<label>
-                  {tr("last_day")}<input
-                    type="checkbox"
-                    bind:checked={edit.recurrence.lastDayOfMonth}
-                  />
-                </label>{/if}
               {#if edit.recurrence.frequency === "weekly"}
                 <div class="actions">
                   {#each [1, 2, 3, 4, 5, 6, 7] as n (n)}<label>
@@ -1083,6 +1644,7 @@
                       notes: edit.notes,
                       important: edit.important,
                       dueDate: edit.dueDate,
+                      tagIds: $state.snapshot(edit.tagIds),
                       steps: $state.snapshot(edit.steps),
                     },
                     "create",
@@ -1101,7 +1663,9 @@
               placeholder={tr("group_name")}
               bind:value={edit.group}
             />
-            {#if edit.version}<button onclick={() => share(edit!.id)}>
+            {#if edit.entityType === "list" && edit.version}<button
+                onclick={() => share(edit!.id)}
+              >
                 {tr("share")}
               </button><Access
                 {user}
@@ -1112,7 +1676,7 @@
                 fail={show}
               />{/if}
           {/if}
-          <div class="actions">
+          <div class="actions save-bar">
             <button class="btn btn-primary" onclick={save}>{tr("save")}</button>
             {#if items.some((i) => i.id === edit?.id)}<button
                 onclick={() => remove([edit!.id])}
@@ -1143,9 +1707,17 @@
           </section>
           <section>
             <h3>{tr("appearance")}</h3>
-            <button class="language" onclick={() => (zh = !zh)}>
-              <Languages size={18} />{zh ? "English" : "简体中文"}
-            </button><button
+            <label>
+              <Languages size={18} />{tr("language")}<select
+                bind:value={language}
+              >
+                <option value="">{tr("system_lang")}</option><option
+                  value="zh-CN"
+                >
+                  简体中文
+                </option><option value="en">English</option>
+              </select>
+            </label><button
               role="switch"
               aria-checked={dark}
               onclick={() => (dark = !dark)}

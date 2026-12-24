@@ -103,9 +103,11 @@ func (a *App) importData(w http.ResponseWriter, r *http.Request, u account, prev
 			skip++
 			continue
 		}
+		delete(b, "legacyList")
 		kind := str(b["entityType"])
-		require(kind == "list" || kind == "task" || kind == "personal", 422, "kind")
-		if kind == "list" {
+		require(kind == "list" || kind == "tag" || kind == "task" || kind == "personal", 422, "kind")
+		if kind == "list" || kind == "tag" {
+			delete(b, "doing")
 			delete(b, "reminder")
 			delete(b, "myDayDate")
 			delete(b, "taskId")
@@ -132,15 +134,16 @@ func (a *App) importData(w http.ResponseWriter, r *http.Request, u account, prev
 		if b["entityType"] != "task" || b["deletedAt"] != nil {
 			continue
 		}
-		if b["myDayDate"] != nil || b["reminder"] != nil {
+		if b["doing"] == true || b["myDayDate"] != nil || b["reminder"] != nil {
 			pid := uuid.NewSHA1(uuid.MustParse(str(b["id"])), []byte(u.ID)).String()
 			if !seen[pid] {
 				ids[pid] = pid
-				ar.Items = append(ar.Items, M{"id": pid, "entityType": "personal", "taskId": b["id"], "title": "personal", "listId": b["listId"], "myDayDate": b["myDayDate"], "reminder": b["reminder"]})
+				ar.Items = append(ar.Items, M{"id": pid, "entityType": "personal", "taskId": b["id"], "title": "personal", "listId": b["listId"], "doing": b["doing"] == true, "myDayDate": b["myDayDate"], "reminder": b["reminder"]})
 			}
 		}
 		delete(b, "myDayDate")
 		delete(b, "reminder")
+		delete(b, "doing")
 	}
 	added := 0
 	login := r.URL.Query().Get("mode") == "login"
@@ -170,7 +173,7 @@ func (a *App) importData(w http.ResponseWriter, r *http.Request, u account, prev
 		}
 		check(rows.Err())
 	}
-	for _, kind := range []string{"list", "task", "personal"} {
+	for _, kind := range []string{"list", "tag", "task", "personal"} {
 		for _, b := range ar.Items {
 			if b["entityType"] != kind || b["deletedAt"] != nil {
 				continue
@@ -247,6 +250,20 @@ func (a *App) importData(w http.ResponseWriter, r *http.Request, u account, prev
 			for k := range b {
 				fields[field(k)] = -1
 			}
+			if kind == "task" {
+				for _, o := range tagOwners(b) {
+					if o["tagIds"] != nil {
+						mapped := []any{}
+						for key := range tagSet(o["tagIds"]) {
+							if ids[key] != "" {
+								mapped = append(mapped, ids[key])
+							}
+						}
+						o["tagIds"] = mapped
+					}
+				}
+			}
+			checkTags(tx, b)
 			save(tx, b, fields, private)
 			added++
 		}

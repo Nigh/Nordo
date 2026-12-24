@@ -24,6 +24,9 @@ val json = Json {
 data class Rule(
     val frequency: String,
     val interval: Int = 1,
+    val ordinal: Int = 0,
+    val weekday: Int = 0,
+    val month: Int = 0,
     val monthDay: Int = 0,
     val weekdays: List<Int> = emptyList(),
     val lastDayOfMonth: Boolean = false,
@@ -31,8 +34,48 @@ data class Rule(
     val timeZone: String = ZoneId.systemDefault().id,
     val endDate: String? = null,
 ) {
+    fun monthHit(d: LocalDate): LocalDate? {
+        if (ordinal == 0)
+            return d.withDayOfMonth(
+                if (lastDayOfMonth) d.lengthOfMonth()
+                else minOf(monthDay.takeIf { it > 0 } ?: d.dayOfMonth, d.lengthOfMonth())
+            )
+        require(ordinal in 1..5 || ordinal == -1)
+        return d.with(
+                java.time.temporal.TemporalAdjusters.dayOfWeekInMonth(
+                    ordinal,
+                    DayOfWeek.of(weekday),
+                )
+            )
+            .takeIf { it.month == d.month }
+    }
+
+    fun first(start: LocalDate): LocalDate {
+        var d = start
+        when (frequency) {
+            "weekdays" -> while (d.dayOfWeek.value > 5) d = d.plusDays(1)
+            "weekly" ->
+                if (weekdays.isNotEmpty()) {
+                    require(weekdays.all { it in 1..7 })
+                    while (d.dayOfWeek.value !in weekdays) d = d.plusDays(1)
+                }
+            "monthly",
+            "yearly" -> {
+                if (frequency == "yearly" && month > 0) d = d.withDayOfMonth(1).withMonth(month)
+                while (true) {
+                    require(d.year <= 9999)
+                    monthHit(d)?.let { if (it >= start) return it }
+                    d = d.plusMonths(if (frequency == "yearly") 12L else 1L)
+                }
+            }
+        }
+        return d
+    }
+
     fun next(date: String, at: Instant): String? {
-        require(interval in 1..999 && weekdays.all { it in 1..7 })
+        require(
+            interval in 1..999 && weekdays.all { it in 1..7 } && month in 0..12 && monthDay in 0..31
+        )
         var d =
             if (basis == "completed") at.atZone(ZoneId.of(timeZone)).toLocalDate()
             else LocalDate.parse(date)
@@ -55,12 +98,15 @@ data class Rule(
                 }
             "monthly",
             "yearly" -> {
-                val anchor = if (monthDay > 0) monthDay else d.dayOfMonth
-                d = d.plusMonths(if (frequency == "yearly") 12 * n else n)
-                d =
-                    d.withDayOfMonth(
-                        if (lastDayOfMonth) d.lengthOfMonth() else minOf(anchor, d.lengthOfMonth())
-                    )
+                val rule = if (monthDay == 0) copy(monthDay = d.dayOfMonth) else this
+                if (frequency == "yearly" && month > 0) d = d.withDayOfMonth(1).withMonth(month)
+                while (true) {
+                    d = d.plusMonths(if (frequency == "yearly") 12 * n else n)
+                    require(d.year <= 9999)
+                    val hit = rule.monthHit(d) ?: continue
+                    d = hit
+                    break
+                }
             }
             else -> error("frequency")
         }
@@ -85,7 +131,12 @@ fun derived(series: String, key: String): String {
 }
 
 @Serializable
-data class Step(val id: String = uid(), val title: String, val completed: Boolean = false)
+data class Step(
+    val id: String = uid(),
+    val title: String,
+    val completed: Boolean = false,
+    val tagIds: List<String> = emptyList(),
+)
 
 @Serializable
 @Entity(tableName = "items", indices = [Index("listId"), Index("dueDate")])
@@ -107,6 +158,9 @@ data class Item(
     val recurrence: Rule? = null,
     val recurrenceId: String? = null,
     val sequence: String = "0",
+    val tagIds: List<String> = emptyList(),
+    val doing: Boolean = false,
+    val notToDo: Boolean = false,
     val steps: List<Step> = emptyList(),
     val version: Long = 0,
     val deletedAt: String? = null,
@@ -118,6 +172,10 @@ data class Item(
 )
 
 class Types {
+    @TypeConverter fun tags(v: List<String>) = json.encodeToString(v)
+
+    @TypeConverter fun decodeTags(v: String) = json.decodeFromString<List<String>>(v)
+
     @TypeConverter fun rule(v: Rule?) = v?.let { json.encodeToString(it) }
 
     @TypeConverter fun decodeRule(v: String?) = v?.let { json.decodeFromString<Rule>(it) }
@@ -144,12 +202,16 @@ interface Store {
     @Query("SELECT * FROM items WHERE entityType='list' AND deletedAt IS NULL ORDER BY sortKey,id")
     fun lists(): Flow<List<Item>>
 
+    @Query("SELECT * FROM items WHERE entityType='tag' AND deletedAt IS NULL ORDER BY sortKey,id")
+    fun tags(): Flow<List<Item>>
+
     @Query(
         """
         SELECT * FROM items WHERE entityType='task' AND deletedAt IS NULL
         AND listId IN (SELECT id FROM items WHERE entityType='list' AND deletedAt IS NULL)
         AND (:list IS NULL OR listId=:list)
-        AND (:day IS NULL OR myDayDate=:day)
+        AND (:day IS NULL OR myDayDate=:day OR (doing=1 AND completed=0))
+        AND (:includeDropped OR notToDo=0)
         AND (:done IS NULL OR completed=:done)
         AND (:star=0 OR important=1)
         AND (:planned=0 OR dueDate IS NOT NULL)
@@ -165,6 +227,7 @@ interface Store {
         planned: Boolean,
         query: String,
         limit: Int,
+        includeDropped: Boolean = true,
     ): Flow<List<Item>>
 
     @Query("SELECT * FROM items WHERE deletedAt IS NULL ORDER BY sortKey,id")
@@ -181,7 +244,7 @@ interface Store {
     @Query("SELECT * FROM items WHERE id=:id") suspend fun get(id: String): Item?
 
     @Query(
-        "SELECT * FROM items WHERE entityType='task' AND NOT EXISTS(SELECT 1 FROM meta WHERE name='shown/'||items.id AND value=items.reminder) AND listId IN (SELECT id FROM items WHERE entityType='list' AND deletedAt IS NULL) AND reminder IS NOT NULL AND completed=0 AND deletedAt IS NULL ORDER BY reminder LIMIT 1"
+        "SELECT * FROM items WHERE entityType='task' AND NOT EXISTS(SELECT 1 FROM meta WHERE name='shown/'||items.id AND value=items.reminder) AND listId IN (SELECT id FROM items WHERE entityType='list' AND deletedAt IS NULL) AND reminder IS NOT NULL AND notToDo=0 AND completed=0 AND deletedAt IS NULL ORDER BY reminder LIMIT 1"
     )
     suspend fun alarm(): Item?
 
@@ -212,7 +275,7 @@ interface Store {
     @Query("DELETE FROM items") suspend fun clear()
 }
 
-@Database(entities = [Item::class, Pending::class, Meta::class], version = 2, exportSchema = false)
+@Database(entities = [Item::class, Pending::class, Meta::class], version = 3, exportSchema = false)
 @TypeConverters(Types::class)
 abstract class Local : RoomDatabase() {
     abstract fun store(): Store
@@ -222,16 +285,46 @@ class Repo(val context: Context, val workspace: String = "local") {
     val db =
         Room.databaseBuilder(context.applicationContext, Local::class.java, "nordo-$workspace.db")
             .addMigrations(
+                object : Migration(2, 3) {
+                    override fun migrate(db: SupportSQLiteDatabase) {
+                        db.execSQL("ALTER TABLE items ADD COLUMN tagIds TEXT NOT NULL DEFAULT '[]'")
+                        db.execSQL("ALTER TABLE items ADD COLUMN doing INTEGER NOT NULL DEFAULT 0")
+                        db.execSQL(
+                            "ALTER TABLE items ADD COLUMN notToDo INTEGER NOT NULL DEFAULT 0"
+                        )
+                    }
+                },
                 object : Migration(1, 2) {
                     override fun migrate(db: SupportSQLiteDatabase) {
                         db.execSQL("ALTER TABLE items ADD COLUMN taskId TEXT")
                     }
-                }
+                },
             )
             .build()
     val store = db.store()
 
     suspend fun init() = db.withTransaction {
+        if (workspace == "local" && store.meta("tagUpgrade") == null) {
+            val all = store.all()
+            val inbox = store.meta("inbox")
+            val tasks = all.filter { it.entityType == "task" }.groupBy { it.listId }
+            val lists = all.filter { it.entityType == "list" && !it.inbox }
+            val names = lists.groupingBy { it.title.trim().lowercase() }.eachCount()
+            for (l in lists) {
+                val personal =
+                    inbox != null &&
+                        store.meta("source/" + l.id) == null &&
+                        names[l.title.trim().lowercase()] == 1
+                val tag =
+                    if (personal) l.copy(listId = requireNotNull(inbox), entityType = "tag")
+                    else l.copy(id = derived(l.id, "legacy-tag"), entityType = "tag")
+                store.put(tag)
+                for (t in tasks[l.id].orEmpty()) store.put(
+                    t.copy(listId = tag.listId, tagIds = listOf(tag.id))
+                )
+            }
+            store.set(Meta("tagUpgrade", "1"))
+        }
         if (store.meta("inbox") == null && workspace == "local") {
             val id = uid()
             store.put(Item(id, "Inbox", id, "list", inbox = true))
@@ -254,22 +347,51 @@ class Repo(val context: Context, val workspace: String = "local") {
                         json.encodeToJsonElement(input).jsonObject.filter { (k, v) ->
                             v != originalValues[k]
                         }
-                    json.decodeFromJsonElement<Item>(
-                        JsonObject(json.encodeToJsonElement(old).jsonObject + edited)
-                    )
+                    val merged =
+                        json.decodeFromJsonElement<Item>(
+                            JsonObject(json.encodeToJsonElement(old).jsonObject + edited)
+                        )
+                    if ("tagIds" !in edited) merged
+                    else
+                        merged.copy(
+                            tagIds =
+                                ((old.tagIds - (original.tagIds - input.tagIds.toSet()).toSet()) +
+                                        (input.tagIds - original.tagIds.toSet()))
+                                    .distinct()
+                        )
                 } else input
             if (old?.deletedAt != null && op != "restore") return@withTransaction
             val now = Instant.now()
             val current = old ?: item
+            require(op != "complete" || !current.notToDo)
+            if (item.entityType == "tag" && op == "delete") {
+                for (task in
+                    store.all().filter { it.entityType == "task" && it.listId == item.listId }) {
+                    val clean =
+                        task.copy(
+                            tagIds = task.tagIds - item.id,
+                            steps = task.steps.map { it.copy(tagIds = it.tagIds - item.id) },
+                        )
+                    if (clean != task) store.put(clean)
+                }
+            }
             val updated =
                 when (op) {
-                    "complete" -> current.copy(completed = true, completedAt = now.toString())
+                    "complete" ->
+                        current.copy(completed = true, doing = false, completedAt = now.toString())
                     "reopen" -> current.copy(completed = false, completedAt = null)
                     "delete" -> current.copy(deletedAt = now.toString())
                     "restore" -> current.copy(deletedAt = null)
-                    else -> item
+                    else -> if (item.notToDo) item.copy(doing = false) else item
                 }
-            store.put(updated)
+            if (old != null && old.listId != updated.listId && updated.entityType == "task")
+                store.put(
+                    updated.copy(
+                        tagIds = emptyList(),
+                        steps = updated.steps.map { it.copy(tagIds = emptyList()) },
+                    )
+                )
+            else store.put(updated)
             if (op == "complete" && old?.completed != true && item.recurrence != null) {
                 val series = item.recurrenceId ?: item.id
                 val seq = (item.sequence.toInt() + 1).toString()
@@ -295,6 +417,7 @@ class Repo(val context: Context, val workspace: String = "local") {
                             version = 0,
                             dueDate = date,
                             myDayDate = null,
+                            doing = false,
                             recurrenceId = series,
                             sequence = seq,
                             reminder = rem,
@@ -320,14 +443,22 @@ class Repo(val context: Context, val workspace: String = "local") {
                             "timeZone",
                             "recurrence",
                             "steps",
+                            "notToDo",
+                            "tagIds",
                             "sortKey",
                             "listId",
                         )
-                    else listOf("title", "color", "icon", "group", "sortKey")
+                    else listOf("title", "color", "icon", "group", "sortKey", "listId")
                 val patch =
                     if (op == "complete") mapOf("completedAt" to src.getValue("completedAt"))
                     else src.filter { (k, v) -> k in keys && v != prev?.get(k) }
-                if (op != "patch" || patch.isNotEmpty())
+                val changes = patch.toMutableMap()
+                if (old != null && changes.remove("tagIds") != null) {
+                    changes["addTags"] = json.encodeToJsonElement(item.tagIds - old.tagIds.toSet())
+                    changes["removeTags"] =
+                        json.encodeToJsonElement(old.tagIds - item.tagIds.toSet())
+                }
+                if (op != "patch" || changes.isNotEmpty())
                     store.queue(
                         Pending(
                             entityId = item.id,
@@ -344,14 +475,16 @@ class Repo(val context: Context, val workspace: String = "local") {
                                             original.version
                                         else current.version,
                                     )
-                                    put("patch", JsonObject(patch))
+                                    put("patch", JsonObject(changes))
                                 }
                                     .toString(),
                         )
                     )
                 if (
                     item.entityType == "task" &&
-                        (item.myDayDate != old?.myDayDate || item.reminder != old?.reminder)
+                        (updated.doing != (old?.doing ?: false) ||
+                            item.myDayDate != old?.myDayDate ||
+                            item.reminder != old?.reminder)
                 ) {
                     val pid = derived(item.id, requireNotNull(store.meta("user")))
                     val before = store.get(pid)
@@ -364,6 +497,7 @@ class Repo(val context: Context, val workspace: String = "local") {
                             taskId = item.id,
                             version = before?.version ?: 0,
                             myDayDate = item.myDayDate,
+                            doing = updated.doing,
                             reminder = item.reminder,
                         )
                     store.put(pref)
@@ -386,6 +520,8 @@ class Repo(val context: Context, val workspace: String = "local") {
                                                 before == null || before.myDayDate != item.myDayDate
                                             )
                                                 put("myDayDate", item.myDayDate)
+                                            if (before?.doing != updated.doing)
+                                                put("doing", updated.doing)
                                             if (before == null || before.reminder != item.reminder)
                                                 put("reminder", item.reminder)
                                         },
@@ -397,7 +533,7 @@ class Repo(val context: Context, val workspace: String = "local") {
                 }
             }
         }
-        if (op == "complete" || op == "delete" || input.reminder == null)
+        if (op == "complete" || op == "delete" || input.notToDo || input.reminder == null)
             context
                 .getSystemService(android.app.NotificationManager::class.java)
                 .cancel(input.id, 1)

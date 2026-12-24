@@ -141,3 +141,9 @@ interface Task {
 ## 当前实现的存储映射
 
 以下说明优先于上面的设计草案。工作区对应账号的个人清单集合。SQLite 将 list、task、personal 作为 entities 中的三种 JSON 记录，使用 list 和 private 列做可见性过滤；步骤、规则嵌在 task，清单 group、icon 和 color 存在 list。My Day 与提醒存于按用户与任务派生的 personal 记录。Android 单机任务同时直接持有个人字段。排序键以十进制毫秒字符串初始化，拖放取数值中点，位置不足时重排。版本是服务端全局 revision 对应的 JSON 整数，游标是不透明字符串。事件和实体字段上限见 openapi.yaml 和 server/sync.go。
+
+### 标签与状态升级
+
+空间沿用 list 和 listId。新增 tag 实体，名称在同一空间内忽略大小写判重。任务和 steps 中的每个子任务各自保存 tagIds，空数组表示无标签。任务级 notToDo 与 completed 互斥。personal.doing 独立于 myDayDate，完成或选择不做后清除。标签不参与授权。删除标签会在事务内解除全部关联。
+
+原独立个人清单沿用原 ID 转为个人空间中的标签。涉及其他成员、邀请、Webhook 或重名时保留独立空间并在空间内生成同名标签。升级时刷新授权代次，客户端重新获取快照。

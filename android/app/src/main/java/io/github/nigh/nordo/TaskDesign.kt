@@ -121,6 +121,8 @@ fun Landscape(tint: Color, day: Boolean) {
 @Composable
 fun TaskCard(
     t: Item,
+    tags: List<Item>,
+    tagId: String?,
     selecting: Boolean,
     checked: Boolean,
     today: String,
@@ -170,7 +172,8 @@ fun TaskCard(
                     .padding(horizontal = 4.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (selecting) Checkbox(checked, { choose() })
+                if (tagId != null && tagId !in t.tagIds) Spacer(Modifier.width(16.dp))
+                else if (selecting) Checkbox(checked, { choose() })
                 else {
                     val fill by
                         animateColorAsState(
@@ -183,6 +186,7 @@ fun TaskCard(
                         t.completed,
                         { write(t, if (it) "complete" else "reopen") },
                         Modifier.semantics { contentDescription = label },
+                        enabled = !t.notToDo,
                     ) {
                         Box(
                             Modifier.size(22.dp)
@@ -214,9 +218,49 @@ fun TaskCard(
                             if (t.completed) MaterialTheme.colorScheme.onSurfaceVariant
                             else MaterialTheme.colorScheme.onSurface,
                     )
+                    if (tagId != null)
+                        t.steps
+                            .filter { tagId in it.tagIds }
+                            .forEach { child ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(
+                                        child.completed,
+                                        { done ->
+                                            write(
+                                                t.copy(
+                                                    steps =
+                                                        t.steps.map {
+                                                            if (it.id == child.id)
+                                                                it.copy(completed = done)
+                                                            else it
+                                                        }
+                                                ),
+                                                "patch",
+                                            )
+                                        },
+                                    )
+                                    Text(
+                                        "↳ " + child.title,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        textDecoration =
+                                            if (child.completed) TextDecoration.LineThrough
+                                            else null,
+                                    )
+                                }
+                            }
+                    val names = tags.filter { it.id in t.tagIds }
+                    if (names.isNotEmpty())
+                        Text(
+                            names.take(2).joinToString("  ") { "#" + it.title } +
+                                (if (names.size > 2) " +" + (names.size - 2) else ""),
+                            style = MaterialTheme.typography.labelMedium,
+                        )
                     val meta =
                         listOfNotNull(
-                                if (t.myDayDate == today) "☀ " + stringResource(R.string.day)
+                                if (t.notToDo) stringResource(R.string.not_todo)
+                                else if (t.doing) stringResource(R.string.doing)
+                                else if (t.myDayDate == today) "☀ " + stringResource(R.string.day)
                                 else null,
                                 if (t.steps.isNotEmpty())
                                     "✓ ${t.steps.count{it.completed}}/${t.steps.size}"

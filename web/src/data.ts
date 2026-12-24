@@ -5,6 +5,9 @@ import { v5 } from "uuid";
 export type Rule = {
   frequency: string;
   interval?: number;
+  ordinal?: number;
+  weekday?: number;
+  month?: number;
   monthDay?: number;
   weekdays?: number[];
   lastDayOfMonth?: boolean;
@@ -16,7 +19,7 @@ export type Item = {
   id: string;
   listId: string;
   title: string;
-  entityType: "task" | "list" | "personal";
+  entityType: "task" | "tag" | "list" | "personal";
   version: number;
   sortKey?: string;
   important?: boolean;
@@ -30,7 +33,15 @@ export type Item = {
   recurrence?: Rule | null;
   recurrenceId?: string;
   sequence?: string;
-  steps?: { id: string; title: string; completed: boolean }[];
+  tagIds?: string[];
+  doing?: boolean;
+  notToDo?: boolean;
+  steps?: {
+    tagIds?: string[];
+    id: string;
+    title: string;
+    completed: boolean;
+  }[];
   inbox?: boolean;
   group?: string;
   color?: string;
@@ -57,19 +68,29 @@ export type Op = {
   patch: Partial<Item>;
   sent?: boolean;
 };
+function validateCalendar(r: Rule) {
+  if (
+    r.ordinal &&
+    (![-1, 1, 2, 3, 4, 5].includes(r.ordinal) ||
+      ![1, 2, 3, 4, 5, 6, 7].includes(r.weekday || 0))
+  )
+    throw Error("ordinal");
+  if (
+    (r.monthDay &&
+      (!Number.isInteger(r.monthDay) || r.monthDay < 1 || r.monthDay > 31)) ||
+    (r.month && (!Number.isInteger(r.month) || r.month < 1 || r.month > 12)) ||
+    r.weekdays?.some((w) => !Number.isInteger(w) || w < 1 || w > 7)
+  )
+    throw Error("calendar");
+}
 export function next(date: string, rule: Rule, now = Temporal.Now.instant()) {
+  validateCalendar(rule);
   let d =
     rule.basis === "completed"
       ? now.toZonedDateTimeISO(rule.timeZone || "UTC").toPlainDate()
       : Temporal.PlainDate.from(date);
   let n = rule.interval || 1;
-  if (
-    !Number.isInteger(n) ||
-    n < 1 ||
-    n > 999 ||
-    rule.weekdays?.some((w) => !Number.isInteger(w) || w < 1 || w > 7)
-  )
-    throw Error("interval");
+  if (!Number.isInteger(n) || n < 1 || n > 999) throw Error("interval");
   switch (rule.frequency) {
     case "daily":
       d = d.add({ days: n });
@@ -91,7 +112,21 @@ export function next(date: string, rule: Rule, now = Temporal.Now.instant()) {
     case "monthly":
     case "yearly": {
       const day = rule.monthDay || d.day;
+      if (rule.frequency === "yearly" && rule.month)
+        d = d.with({ month: rule.month, day: 1 });
       d = d.add({ months: n * (rule.frequency === "monthly" ? 1 : 12) });
+      if (rule.ordinal) {
+        while (d.year <= 9999) {
+          const hit = monthHit(d, rule);
+          if (hit) {
+            d = hit;
+            break;
+          }
+          d = d.add({ months: n * (rule.frequency === "monthly" ? 1 : 12) });
+        }
+        if (d.year > 9999) throw Error("date");
+        break;
+      }
       d = d.with({
         day: rule.lastDayOfMonth ? d.daysInMonth : Math.min(day, d.daysInMonth),
       });
@@ -101,6 +136,41 @@ export function next(date: string, rule: Rule, now = Temporal.Now.instant()) {
       throw Error("frequency");
   }
   return rule.endDate && d.toString() > rule.endDate ? null : d.toString();
+}
+function monthHit(d: Temporal.PlainDate, r: Rule) {
+  const start = d.with({ day: 1 }),
+    last = d.with({ day: d.daysInMonth });
+  if (!r.ordinal)
+    return r.lastDayOfMonth ? last : start.with({ day: r.monthDay || d.day });
+  const w = r.weekday || 1;
+  if (r.ordinal === -1)
+    return last.subtract({ days: (last.dayOfWeek - w + 7) % 7 });
+  const hit = start.add({
+    days: ((w - start.dayOfWeek + 7) % 7) + 7 * (r.ordinal - 1),
+  });
+  return hit.month === d.month ? hit : null;
+}
+export function firstDate(date: string, r: Rule) {
+  validateCalendar(r);
+  let d = Temporal.PlainDate.from(date);
+  if (r.frequency === "weekdays" || r.frequency === "weekly") {
+    while (
+      r.frequency === "weekdays"
+        ? d.dayOfWeek > 5
+        : r.weekdays?.length && !r.weekdays.includes(d.dayOfWeek)
+    )
+      d = d.add({ days: 1 });
+  } else if (["monthly", "yearly"].includes(r.frequency)) {
+    const yearly = r.frequency === "yearly";
+    let base = yearly && r.month ? d.with({ month: r.month, day: 1 }) : d;
+    while (base.year <= 9999) {
+      const hit = monthHit(base, r);
+      if (hit && Temporal.PlainDate.compare(hit, d) >= 0) return hit.toString();
+      base = base.add({ months: yearly ? 12 : 1 });
+    }
+    throw Error("date");
+  }
+  return d.toString();
 }
 export const today = () => Temporal.Now.plainDateISO().toString();
 export function overdue(t: Item) {
@@ -152,6 +222,7 @@ export class Local extends Dexie {
     operation = "patch",
     kind: Item["entityType"] = "task",
     baseVersion?: number,
+    originalTags?: string[],
   ) {
     await this.transaction("rw", this.items, this.pending, async () => {
       const old = await this.items.get(id);
@@ -168,10 +239,49 @@ export class Local extends Dexie {
       if (old?.deletedAt && operation !== "restore" && operation !== "delete")
         throw Error("deleted");
       if (kind === "list") t.listId = id;
+      if (t.entityType === "tag" && operation === "delete") {
+        await this.items
+          .where("listId")
+          .equals(t.listId)
+          .modify((row: Item) => {
+            if (row.entityType !== "task") return;
+            for (const owner of [row, ...(row.steps || [])])
+              if (owner.tagIds)
+                owner.tagIds = owner.tagIds.filter((x) => x !== id);
+          });
+      }
+      if (old && patch.tagIds) {
+        const { tagIds, ...rest } = patch;
+        const prev = originalTags ?? old.tagIds ?? [];
+        const added = tagIds.filter((x) => !prev.includes(x)),
+          removed = prev.filter((x) => !tagIds.includes(x));
+        t.tagIds = [
+          ...new Set([
+            ...(old.tagIds || []).filter((x) => !removed.includes(x)),
+            ...added,
+          ]),
+        ];
+        patch = {
+          ...rest,
+          addTags: added,
+          removeTags: removed,
+        } as Partial<Item>;
+      }
+      if (old && old.listId !== t.listId && t.entityType === "task") {
+        t.tagIds = [];
+        t.steps = t.steps?.map((s) => ({ ...s, tagIds: [] }));
+      }
+      if (t.notToDo && (operation === "complete" || t.completed))
+        throw Error("status");
       if (operation === "delete") t.deletedAt = new Date().toISOString();
       if (operation === "restore") t.deletedAt = null;
       if (operation === "complete" || operation === "reopen") {
         t.completed = operation === "complete";
+        if (t.completed) {
+          const pid = v5(this.user.ID, id);
+          if ((await this.items.get(pid))?.doing)
+            await this.items.update(pid, { doing: false });
+        }
         t.completedAt = t.completed ? new Date().toISOString() : null;
         patch = { completedAt: t.completedAt };
         if (t.completed && t.recurrence && t.dueDate) {
@@ -179,7 +289,30 @@ export class Local extends Dexie {
           const recurrenceId = t.recurrenceId || t.id,
             sequence = String(Number(t.sequence || 0) + 1);
           const child = v5(sequence, recurrenceId);
-          if (dueDate && !(await this.items.get(child)))
+          if (dueDate && !(await this.items.get(child))) {
+            const pref = await this.items.get(v5(this.user.ID, id));
+            if (pref?.reminder) {
+              const zone = t.recurrence.timeZone || "UTC";
+              const days = Temporal.PlainDate.from(t.dueDate).until(
+                dueDate,
+              ).days;
+              const local = Temporal.Instant.from(pref.reminder)
+                .toZonedDateTimeISO(zone)
+                .toPlainDateTime();
+              await this.items.add({
+                id: v5(this.user.ID, child),
+                taskId: child,
+                listId: t.listId,
+                title: "personal",
+                entityType: "personal",
+                version: 0,
+                reminder: local
+                  .add({ days })
+                  .toZonedDateTime(zone)
+                  .toInstant()
+                  .toString(),
+              });
+            }
             await this.items.add({
               ...t,
               id: child,
@@ -195,6 +328,7 @@ export class Local extends Dexie {
                 completed: false,
               })),
             });
+          }
         }
       }
       await this.items.put(t);
@@ -225,13 +359,14 @@ export class Local extends Dexie {
     const send = async () => {
       const user = this.user.ID;
       let cursor = (await this.meta.get("cursor"))?.value;
-      if (cursor && (await this.pending.count())) {
-        const session = await api<{ epoch: string; generation: number }>(
-          "sync/state",
-          undefined,
-          user,
-        );
-        if (cursor.split(".")[0] !== session.epoch) {
+      if (await this.pending.count()) {
+        const session = await api<{
+          epoch: string;
+          generation: number;
+          tagVersion: number;
+        }>("sync/state", undefined, user);
+        if (session.tagVersion !== 1) throw Error("upgrade");
+        if (cursor && cursor.split(".")[0] !== session.epoch) {
           await this.transaction(
             "rw",
             this.pending,

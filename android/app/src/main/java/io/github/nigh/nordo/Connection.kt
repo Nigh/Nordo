@@ -160,9 +160,10 @@ suspend fun Repo.sync() =
             val (base, token) = credentials()
             val device = prefs.getString("device", null)!!
             var cursor = store.meta("cursor")
-            if (cursor != null && store.pending().isNotEmpty()) {
-                val epoch = api(base + "sync/state", token).jsonObject.text("epoch")
-                if (epoch != cursor.substringBefore(".")) {
+            if (store.pending().isNotEmpty()) {
+                val state = api(base + "sync/state", token).jsonObject
+                require(state.text("tagVersion") == "1")
+                if (cursor != null && state.text("epoch") != cursor.substringBefore(".")) {
                     db.withTransaction { store.pending().forEach { store.reject(it.seq, "epoch") } }
                     cursor = null
                 }
@@ -251,14 +252,22 @@ suspend fun Repo.sync() =
                                 val pref =
                                     store.get(derived(t.id, requireNotNull(store.meta("user"))))
                                 store.put(
-                                    t.copy(myDayDate = pref?.myDayDate, reminder = pref?.reminder)
+                                    t.copy(
+                                        doing = pref?.doing == true && !t.completed && !t.notToDo,
+                                        myDayDate = pref?.myDayDate,
+                                        reminder = pref?.reminder,
+                                    )
                                 )
                             } else {
                                 store.put(t)
                                 t.taskId?.let { id ->
                                     store.get(id)?.let {
                                         store.put(
-                                            it.copy(myDayDate = t.myDayDate, reminder = t.reminder)
+                                            it.copy(
+                                                doing = t.doing && !it.completed && !it.notToDo,
+                                                myDayDate = t.myDayDate,
+                                                reminder = t.reminder,
+                                            )
                                         )
                                     }
                                 }
@@ -436,6 +445,27 @@ fun Connection(
                     stringResource(R.string.appearance),
                     style = MaterialTheme.typography.titleMedium,
                 )
+                val activity = androidx.activity.compose.LocalActivity.current
+                FlowRow {
+                    listOf("", "zh-CN", "en").forEach { lang ->
+                        FilterChip(
+                            prefs.getString("language", "") == lang,
+                            {
+                                prefs.edit().putString("language", lang).apply()
+                                activity?.recreate()
+                            },
+                            {
+                                Text(
+                                    when (lang) {
+                                        "en" -> "English"
+                                        "zh-CN" -> "简体中文"
+                                        else -> stringResource(R.string.system_lang)
+                                    }
+                                )
+                            },
+                        )
+                    }
+                }
                 ListItem(
                     headlineContent = { Text(stringResource(R.string.dynamic)) },
                     trailingContent = { Switch(dynamic, null) },

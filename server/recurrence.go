@@ -11,6 +11,7 @@ import (
 
 type Rule struct {
 	Frequency, Basis, TimeZone, EndDate string
+	Month, Ordinal, Weekday             int
 	Interval, MonthDay                  int
 	Weekdays                            []int
 	LastDayOfMonth                      bool
@@ -60,6 +61,10 @@ func nextDate(date string, raw any, now time.Time) string {
 			}
 		}
 	case "monthly", "yearly":
+		require(r.Month >= 0 && r.Month <= 12, 422, "month")
+		if r.Frequency == "yearly" && r.Month != 0 {
+			d = time.Date(d.Year(), time.Month(r.Month), 1, 0, 0, 0, 0, time.UTC)
+		}
 		if r.Frequency == "yearly" {
 			n *= 12
 		}
@@ -69,7 +74,21 @@ func nextDate(date string, raw any, now time.Time) string {
 		}
 		require(day >= 1 && day <= 31, 422, "monthDay")
 		last := time.Date(d.Year(), d.Month()+time.Month(n)+1, 0, 0, 0, 0, 0, time.UTC)
-		if day > last.Day() || r.LastDayOfMonth {
+		if r.Ordinal != 0 {
+			require((r.Ordinal == -1 || r.Ordinal >= 1 && r.Ordinal <= 5) && r.Weekday >= 1 && r.Weekday <= 7, 422, "ordinal")
+			for {
+				require(last.Year() <= 9999, 422, "date")
+				first := last.AddDate(0, 0, 1-last.Day())
+				day = 1 + (r.Weekday-int(first.Weekday())+7)%7 + 7*(r.Ordinal-1)
+				if r.Ordinal == -1 {
+					day = last.Day() - (int(last.Weekday())-r.Weekday+7)%7
+				}
+				if day <= last.Day() {
+					break
+				}
+				last = time.Date(last.Year(), last.Month()+time.Month(n)+1, 0, 0, 0, 0, 0, time.UTC)
+			}
+		} else if day > last.Day() || r.LastDayOfMonth {
 			day = last.Day()
 		}
 		d = last.AddDate(0, 0, day-last.Day())

@@ -1,12 +1,12 @@
 day|My Day|我的一天
 important|Important|重要
-planned|Planned|计划内
+planned|Planned|计划
 all_tasks|All Tasks|全部任务
 completed|Completed|已完成
 overdue|Overdue|已逾期
-inbox|Inbox|收件箱
+inbox|Personal space|个人空间
 add|Add a task|添加任务
-new_list|New list|新建清单
+new_list|New space|新建空间
 search|Search tasks|搜索任务
 notes|Notes|备注
 save|Save|保存
@@ -24,7 +24,7 @@ weekdays|Weekdays|工作日
 weekly|Weekly|每周
 monthly|Monthly|每月
 yearly|Yearly|每年
-steps|Steps|步骤
+steps|Subtasks|子任务
 copy_task|Duplicate|复制任务
 done|Complete|完成
 snooze|Snooze 10 min|稍后提醒（10 分钟）
@@ -45,7 +45,7 @@ failed|Check your input or connection|请检查输入或连接
 invalid|Check the title, dates and times|请检查标题、日期和时间
 empty|No tasks here|暂无任务
 suggestions|Suggestions|建议
-menu|Lists|清单
+menu|Navigation|导航
 close|Close|关闭
 move|Move|移动
 export_data|Export|导出
@@ -83,8 +83,8 @@ color|Color|颜色
 keep_local|Keep as local workspace|保留为本地工作区
 invite|Invite|邀请
 members|Members|成员
-leave|Leave list|退出共享
-choose|Choose a list|选择清单
+leave|Leave space|退出共享
+choose|Choose a space|选择空间
 last_sync|Last sync|上次同步
 device|Device|设备
 revoke|Revoke|撤销权限
@@ -98,14 +98,14 @@ open|Open|打开
 more|Show more|显示更多
 pending|Pending changes|待同步修改
 owner|Owner|所有者
-confirm_delete|Delete this list and its tasks?|删除此清单及其中的任务？
+confirm_delete|Delete this space and its tasks?|删除此空间及其中的任务？
 enable|Enable|启用
 disable|Disable|关闭
 offline_logout|Sign out locally? The server session will be revoked when this app reconnects.|仅在本地退出？应用重连后会撤销服务器会话。
 notification_permission|Allow notifications|允许通知
 exact_permission|Exact alarm settings|精确闹钟设置
 active_only|Web reminders work while Nordo is open.|Web 提醒仅在 Nordo 打开时运行。
-transfer_loss|CSV omits recurrence and steps. Use JSON to preserve them.|CSV 不包含重复规则和步骤，请使用 JSON 保留这些内容。
+transfer_loss|CSV omits tags, recurrence and subtasks. Use JSON to preserve them.|CSV 不包含标签、重复规则和子任务，请使用 JSON 保留这些内容。
 invalid_version|Unsupported server version|不支持的服务器版本
 task_details|Task details|任务详情
 appearance|Appearance|外观
@@ -114,3 +114,31 @@ data_settings|Import and export|导入与导出
 notifications|Notifications|通知
 about_nordo|About Nordo|关于 Nordo
 resume_account|Resume account|返回原账号
+tags|Tags|标签
+untagged|Untagged|无标签
+new_tag|New tag|新建标签
+tag_search|Find or create a tag|搜索或新建标签
+tag_delete|Remove this tag from tasks and subtasks? Tasks will be kept.|移除此标签？任务和子任务都会保留。
+spaces|Spaces|空间
+not_todo|Not to Do|不做
+doing|Doing|进行中
+todo|To Do|待办
+unscheduled|No due date|未安排日期
+today_label|Today|今天
+tomorrow|Tomorrow|明天
+week_ahead|Next 7 days|未来七天
+later|Later|更晚
+system_lang|System language|跟随系统
+month_day|Day of month|每月几日
+ordinal|Week of month|第几个星期
+last_week|Last|最后一个
+month_label|Month|月份
+start_date|Start from|起始日期
+next_three|Next dates|接下来三次
+days_before|Days before (0 = same day)|提前天数（0 为当天）
+forever|No end date|永不结束
+past_reminder|Restore without the expired reminder?|提醒时间已过，清除提醒并恢复任务？
+estimate|Assuming on-time completion|假设按期完成
+upgrade|Update the server to sync tags.|请更新服务端以同步标签。
+year_label|Year|年份
+end_set|Set an end|设置结束时间

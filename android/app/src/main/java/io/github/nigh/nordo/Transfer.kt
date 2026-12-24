@@ -93,14 +93,15 @@ fun parseArchive(text: String, inbox: String): List<Item> {
             rows
                 .filter { it.entityType != "personal" }
                 .map { t ->
-                    prefs[t.id]?.let { t.copy(myDayDate = it.myDayDate, reminder = it.reminder) }
-                        ?: t
+                    prefs[t.id]?.let {
+                        t.copy(doing = it.doing, myDayDate = it.myDayDate, reminder = it.reminder)
+                    } ?: t
                 }
         } else decodeCsv(data, inbox)
     require(items.isNotEmpty() && items.distinctBy { it.id }.size == items.size)
     for (t in items) {
         UUID.fromString(t.id)
-        require(t.title.isNotBlank() && t.entityType in listOf("task", "list"))
+        require(t.title.isNotBlank() && t.entityType in listOf("task", "tag", "list"))
         t.dueDate?.let { LocalDate.parse(it) }
         t.dueTime?.let {
             LocalTime.parse(it)

@@ -53,7 +53,7 @@ class Alarm : BroadcastReceiver() {
                 val id = i.data?.lastPathSegment
                 if (id != null && id != "next") {
                     val item = repo.store.get(id) ?: return@launch
-                    if (!item.completed && item.deletedAt == null)
+                    if (!item.notToDo && !item.completed && item.deletedAt == null)
                         when (i.action) {
                             "done" -> repo.write(item, "complete")
                             "snooze" ->
@@ -66,7 +66,7 @@ class Alarm : BroadcastReceiver() {
                 manager.createNotificationChannel(
                     NotificationChannel(
                         "tasks",
-                        c.getString(R.string.reminder),
+                        c.localized().getString(R.string.reminder),
                         NotificationManager.IMPORTANCE_HIGH,
                     )
                 )
@@ -98,7 +98,7 @@ class Alarm : BroadcastReceiver() {
                                 .addAction(
                                     Notification.Action.Builder(
                                             null,
-                                            c.getString(R.string.done),
+                                            c.localized().getString(R.string.done),
                                             action(c, ws, item.id, "done"),
                                         )
                                         .build()
@@ -106,7 +106,7 @@ class Alarm : BroadcastReceiver() {
                                 .addAction(
                                     Notification.Action.Builder(
                                             null,
-                                            c.getString(R.string.snooze),
+                                            c.localized().getString(R.string.snooze),
                                             action(c, ws, item.id, "snooze"),
                                         )
                                         .build()
