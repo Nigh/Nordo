@@ -94,15 +94,19 @@ try {
   const share = await api("invite", { listId: list, role: "viewer" });
   await api("accept", { token: share.token }, second);
   await second.goto(url);
-  await second.getByText("Team").waitFor();
   await second.getByText("All Tasks").click();
+  await second.locator("nav").getByText("Sam").click();
+  const access = second.locator("aside summary").filter({ hasText: "Team" });
+  await access.click();
+  await second.getByText("Leave sharing").waitFor();
+  assert.equal(await second.locator("nav").getByText("Team").count(), 0);
   assert.equal(await second.getByText("Original").count(), 0);
   await api("member", {
     userId: (await api("auth/me", null, second)).ID,
     listId: list,
     role: "",
   });
-  await second.getByText("Team").waitFor({ state: "detached" });
+  await access.waitFor({ state: "detached" });
   await second.close();
   const backup = execFileSync(bin, ["backup", "--data-dir", dir], {
     encoding: "utf8",

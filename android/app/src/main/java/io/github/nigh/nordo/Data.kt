@@ -171,6 +171,126 @@ data class Item(
     val group: String = "",
 )
 
+fun Item.inMyDay(today: String, zone: ZoneId = ZoneId.systemDefault()): Boolean =
+    !notToDo && deletedAt == null &&
+        if (recurrence == null) myDayDate == today || doing && !completed
+        else !completed && reminder?.let {
+            Instant.parse(it).atZone(zone).toLocalDate().toString() == today
+        } == true
+
+val Item.series: String get() = recurrenceId ?: id
+
+internal val Item.completionInstant: Instant?
+    get() = completedAt?.let {
+        try {
+            Instant.parse(it)
+        } catch (_: DateTimeException) {
+            null
+        }
+    }
+
+internal fun completedNewestFirst(tasks: List<Item>): List<Item> =
+    tasks.map { it to it.completionInstant }
+        .sortedWith(compareByDescending<Pair<Item, Instant?>> { it.second }.thenBy { it.first.id })
+        .map { it.first }
+
+internal fun decodeOrder(value: String?): List<String> {
+    if (value == null) return emptyList()
+    val ids = try {
+        json.parseToJsonElement(value) as? JsonArray ?: return emptyList()
+    } catch (_: IllegalArgumentException) {
+        return emptyList()
+    }
+    return ids.map {
+        if (it !is JsonPrimitive || !it.isString) return emptyList()
+        it.content
+    }
+}
+
+internal fun orderedIds(base: List<String>, saved: List<String>): List<String> {
+    val remaining = base.toMutableSet()
+    return buildList(base.size) {
+        saved.filterTo(this) { remaining.remove(it) }
+        addAll(remaining)
+    }
+}
+
+// Keep hidden search hits, completed tasks and other sections in their original slots.
+internal fun movedOrder(
+    saved: List<String>,
+    segment: List<String>,
+    source: String,
+    target: String,
+    after: Boolean,
+): List<String>? {
+    val from = segment.indexOf(source)
+    val to = segment.indexOf(target)
+    if (from < 0 || to < 0 || from == to) return null
+    val insert = to + (if (after) 1 else 0) - (if (from < to) 1 else 0)
+    if (insert == from) return null
+    val moved = segment.toMutableList()
+    moved.add(insert, moved.removeAt(from))
+    val slots = segment.toHashSet()
+    val next = moved.iterator()
+    return orderedIds(saved + segment, saved).map { if (it in slots) next.next() else it }
+}
+
+internal class TaskSections(
+    saved: List<String>,
+    private val tag: String?,
+    private val history: Boolean,
+) {
+    private val rank = saved.distinct().withIndex().associate { it.value to it.index }
+    val segments = mutableMapOf<String, List<String>>()
+
+    fun arrange(tasks: List<Item>): List<Item> {
+        val result = tasks.toMutableList()
+        var start = 0
+        for (i in 0..tasks.size) {
+            val task = tasks.getOrNull(i)
+            if (task != null && !task.completed && (tag == null || tag in task.tagIds) &&
+                !(history && (task.recurrence != null || task.recurrenceId != null))) continue
+            if (i - start > 1) {
+                val run = result.subList(start, i)
+                if (rank.isNotEmpty()) run.sortBy { rank[it.id] ?: Int.MAX_VALUE }
+                val ids = run.map { it.id }
+                for (id in ids) segments[id] = ids
+            }
+            start = i + 1
+        }
+        return result
+    }
+}
+
+fun Item.successor(now: Instant, advance: Boolean): Item? {
+    val rule = recurrence ?: return null
+    if (completed || notToDo || deletedAt != null || advance && rule.basis != "scheduled") return null
+    val due = dueDate ?: return null
+    val zone = ZoneId.of(rule.timeZone)
+    val date = rule.next(due, now) ?: return null
+    if (advance && date > now.atZone(zone).toLocalDate().toString()) return null
+    val seq = (sequence.toLong() + 1).toString()
+    val childId = derived(series, seq)
+    return copy(
+        id = childId,
+        version = 0,
+        dueDate = date,
+        completedAt = null,
+        myDayDate = null,
+        doing = false,
+        recurrenceId = series,
+        sequence = seq,
+        reminder = reminder?.let {
+            Instant.parse(it).atZone(zone)
+                .plusDays(LocalDate.parse(date).toEpochDay() - LocalDate.parse(due).toEpochDay())
+                .toInstant().toString()
+        },
+        steps = steps.mapIndexed { i, s ->
+            s.copy(id = derived(childId, i.toString()), completed = false)
+        },
+    )
+}
+
 class Types {
     @TypeConverter fun tags(v: List<String>) = json.encodeToString(v)
 
@@ -210,7 +330,10 @@ interface Store {
         SELECT * FROM items WHERE entityType='task' AND deletedAt IS NULL
         AND listId IN (SELECT id FROM items WHERE entityType='list' AND deletedAt IS NULL)
         AND (:list IS NULL OR listId=:list)
-        AND (:day IS NULL OR myDayDate=:day OR (doing=1 AND completed=0))
+        AND (:day IS NULL OR
+            (recurrence IS NULL AND (myDayDate=:day OR (doing=1 AND completed=0))) OR
+            (recurrence IS NOT NULL AND completed=0 AND notToDo=0 AND reminder IS NOT NULL
+             AND date(reminder,'localtime')=:day))
         AND (:includeDropped OR notToDo=0)
         AND (:done IS NULL OR completed=:done)
         AND (:star=0 OR important=1)
@@ -230,6 +353,19 @@ interface Store {
         includeDropped: Boolean = true,
     ): Flow<List<Item>>
 
+    // Include tombstones in the child lookup, even when import assigned a different UUID.
+    @Query("""
+        SELECT * FROM items WHERE entityType='task' AND recurrence IS NOT NULL
+        AND completed=0 AND notToDo=0 AND deletedAt IS NULL
+        AND listId IN (SELECT id FROM items WHERE entityType='list' AND deletedAt IS NULL)
+        AND (coalesce(recurrenceId,id), cast(sequence AS INTEGER)+1) NOT IN
+            (SELECT recurrenceId, cast(sequence AS INTEGER) FROM items WHERE recurrenceId IS NOT NULL)
+    """)
+    suspend fun tips(): List<Item>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM items WHERE recurrenceId=:series AND sequence=:seq)")
+    suspend fun occurrenceExists(series: String, seq: String): Boolean
+
     @Query("SELECT * FROM items WHERE deletedAt IS NULL ORDER BY sortKey,id")
     suspend fun all(): List<Item>
 
@@ -244,7 +380,12 @@ interface Store {
     @Query("SELECT * FROM items WHERE id=:id") suspend fun get(id: String): Item?
 
     @Query(
-        "SELECT * FROM items WHERE entityType='task' AND NOT EXISTS(SELECT 1 FROM meta WHERE name='shown/'||items.id AND value=items.reminder) AND listId IN (SELECT id FROM items WHERE entityType='list' AND deletedAt IS NULL) AND reminder IS NOT NULL AND notToDo=0 AND completed=0 AND deletedAt IS NULL ORDER BY reminder LIMIT 1"
+        """SELECT * FROM items WHERE entityType='task'
+        AND NOT EXISTS(SELECT 1 FROM meta WHERE name='shown/'||items.id AND value=items.reminder)
+        AND listId IN (SELECT id FROM items WHERE entityType='list' AND deletedAt IS NULL)
+        AND reminder IS NOT NULL AND notToDo=0 AND completed=0 AND deletedAt IS NULL
+        AND (recurrence IS NULL OR date(reminder,'localtime') >= date('now','localtime'))
+        ORDER BY reminder LIMIT 1"""
     )
     suspend fun alarm(): Item?
 
@@ -254,6 +395,9 @@ interface Store {
 
     @Query("SELECT * FROM pending WHERE error IS NULL ORDER BY seq")
     suspend fun pending(): List<Pending>
+
+    @Query("SELECT * FROM pending WHERE error IS NULL AND entityId=:id ORDER BY seq")
+    suspend fun pendingFor(id: String): List<Pending>
 
     @Query("SELECT * FROM pending WHERE error IS NOT NULL ORDER BY seq")
     fun rejected(): Flow<List<Pending>>
@@ -269,6 +413,11 @@ interface Store {
     suspend fun reject(seq: Long, error: String)
 
     @Query("SELECT value FROM meta WHERE name=:key") suspend fun meta(key: String): String?
+
+    @Query("SELECT value FROM meta WHERE name=:key") fun observeOrder(key: String): Flow<String?>
+
+    @Query("SELECT id FROM items WHERE entityType='task' AND deletedAt IS NULL")
+    suspend fun taskIds(): List<String>
 
     @Upsert suspend fun set(meta: Meta)
 
@@ -332,6 +481,47 @@ class Repo(val context: Context, val workspace: String = "local") {
         }
     }
 
+    private suspend fun saveChild(parent: Item, child: Item) {
+        store.put(child)
+        if (workspace == "local") store.meta("source/" + parent.id)?.let {
+            store.set(Meta("source/" + child.id, it))
+        }
+    }
+
+    suspend fun advance(now: Instant = Instant.now()) = db.withTransaction {
+        val tips = store.tips()
+        if (tips.isEmpty()) return@withTransaction
+        val inbox = store.meta("inbox")
+        val roles = store.meta("roles")?.let { json.parseToJsonElement(it).jsonObject }
+        for (tip in tips) {
+            if (workspace != "local") {
+                val role = roles?.get(tip.listId)?.jsonPrimitive?.content
+                if (role != "editor" && role != "owner" && !(role == null && tip.listId == inbox))
+                    continue
+            }
+            var parent = tip
+            while (true) {
+                val child = parent.successor(now, advance = true) ?: break
+                if (store.get(child.id) != null ||
+                    (parent !== tip && store.occurrenceExists(parent.series, child.sequence))) break
+                saveChild(parent, child)
+                if (workspace != "local")
+                    store.queue(
+                        Pending(
+                            entityId = parent.id,
+                            operation = "advance",
+                            body = buildJsonObject {
+                                put("entityType", "task")
+                                put("baseVersion", parent.version)
+                                put("patch", JsonObject(emptyMap()))
+                            }.toString(),
+                        )
+                    )
+                parent = child
+            }
+        }
+    }
+
     suspend fun write(input: Item, op: String = "patch", original: Item? = null) {
         db.withTransaction {
             val old = store.get(input.id)
@@ -392,42 +582,9 @@ class Repo(val context: Context, val workspace: String = "local") {
                     )
                 )
             else store.put(updated)
-            if (op == "complete" && old?.completed != true && item.recurrence != null) {
-                val series = item.recurrenceId ?: item.id
-                val seq = (item.sequence.toInt() + 1).toString()
-                val id = derived(series, seq)
-                val date = item.recurrence.next(requireNotNull(item.dueDate), now)
-                if (date != null && store.get(id) == null) {
-                    val rem =
-                        item.reminder?.let {
-                            Instant.parse(it)
-                                .atZone(ZoneId.of(item.recurrence.timeZone))
-                                .plusDays(
-                                    LocalDate.parse(date).toEpochDay() -
-                                        LocalDate.parse(item.dueDate).toEpochDay()
-                                )
-                                .toInstant()
-                                .toString()
-                        }
-                    store.put(
-                        item.copy(
-                            id = id,
-                            completed = false,
-                            completedAt = null,
-                            version = 0,
-                            dueDate = date,
-                            myDayDate = null,
-                            doing = false,
-                            recurrenceId = series,
-                            sequence = seq,
-                            reminder = rem,
-                            steps =
-                                item.steps.mapIndexed { i, s ->
-                                    s.copy(id = derived(id, i.toString()), completed = false)
-                                },
-                        )
-                    )
-                }
+            if (op == "complete") current.successor(now, advance = false)?.let { child ->
+                if (store.get(child.id) == null && !store.occurrenceExists(current.series, child.sequence))
+                    saveChild(current, child)
             }
             if (workspace != "local") {
                 val src = json.encodeToJsonElement(updated).jsonObject
@@ -533,6 +690,7 @@ class Repo(val context: Context, val workspace: String = "local") {
                 }
             }
         }
+        if (input.recurrence != null && op != "delete") advance()
         if (op == "complete" || op == "delete" || input.notToDo || input.reminder == null)
             context
                 .getSystemService(android.app.NotificationManager::class.java)

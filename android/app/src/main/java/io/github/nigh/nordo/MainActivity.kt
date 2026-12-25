@@ -34,6 +34,27 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import java.time.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+
+private fun taskOrderKey(view: Int, tag: String?, query: String): String {
+    val path = when {
+        query.isNotBlank() -> "search"
+        tag != null -> "tag/$tag"
+        else -> "smart/" + when (view) {
+            R.string.day -> "day"
+            R.string.important -> "important"
+            R.string.planned -> "planned"
+            R.string.all_tasks -> "all_tasks"
+            R.string.not_todo -> "not_todo"
+            R.string.untagged -> "untagged"
+            R.string.overdue -> "overdue"
+            R.string.suggestions -> "suggestions"
+            else -> return ""
+        }
+    }
+    return "taskOrder/v1/$path"
+}
 
 class TasksViewModel(val repo: Repo) : ViewModel() {
     val lists = repo.store.lists()
@@ -83,6 +104,14 @@ fun Context.localized(): Context {
 }
 
 class MainActivity : ComponentActivity() {
+    private var launchIntent by mutableStateOf<Intent?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        launchIntent = intent
+    }
+
     override fun attachBaseContext(base: Context) = super.attachBaseContext(base.localized())
 
     override fun onCreate(state: Bundle?) {
@@ -105,7 +134,8 @@ class MainActivity : ComponentActivity() {
                         secondaryContainer = Color(0xffe6efff),
                     )
             MaterialTheme(colorScheme = colors) {
-                key(active) {
+                val request = launchIntent ?: intent
+                key(active, request) {
                     val model = remember {
                         ViewModelProvider(
                             this,
@@ -124,9 +154,9 @@ class MainActivity : ComponentActivity() {
                                 dynamic = it
                                 prefs.edit().putBoolean("dynamic", it).apply()
                             },
-                            intent,
-                            intent.getStringExtra(Intent.EXTRA_TEXT) ?: "",
-                            intent.data?.lastPathSegment,
+                            request,
+                            request.getStringExtra(Intent.EXTRA_TEXT) ?: "",
+                            request.data?.takeIf { it.scheme == "nordo" }?.lastPathSegment,
                         ) { id ->
                             getSystemService(android.app.NotificationManager::class.java)
                                 .cancelAll()
@@ -140,17 +170,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-val smart =
-    listOf(
-        R.string.day,
-        R.string.important,
-        R.string.planned,
-        R.string.all_tasks,
-        R.string.completed,
-        R.string.not_todo,
-        R.string.untagged,
-        R.string.overdue,
-    )
 val frequencies = listOf("", "daily", "weekdays", "weekly", "monthly", "yearly")
 val repeats =
     listOf(
@@ -179,10 +198,12 @@ fun Home(
     val tags = rawTags.filter { tag -> lists.any { it.id == tag.listId } }
     val inbox = lists.firstOrNull { it.inbox }?.id
     val scope = rememberCoroutineScope()
-    val drawer = rememberDrawerState(DrawerValue.Closed)
+    val quickAdd = intent.action == "io.github.nigh.nordo.ADD" || shared.isNotBlank()
+    var menu by remember { mutableStateOf(!quickAdd && openId == null) }
+    BackHandler(!menu) { menu = true }
     val messages = remember { SnackbarHostState() }
     var view by remember { mutableIntStateOf(R.string.day) }
-    var selected by remember { mutableStateOf(intent.getStringExtra("list")) }
+    var selected by remember { mutableStateOf(intent.getStringExtra("tag")) }
     val focus = remember { FocusRequester() }
     var query by remember { mutableStateOf("") }
     var title by remember { mutableStateOf(shared) }
@@ -204,14 +225,23 @@ fun Home(
     }
     LaunchedEffect(repo) {
         repo.init()
-        if (intent.action == "io.github.nigh.nordo.ADD" || shared.isNotBlank()) focus.requestFocus()
+        repo.advance()
+        if (quickAdd) focus.requestFocus()
 
-        if (openId != null && intent.data?.host == repo.workspace) edit = repo.store.get(openId)
+        if (openId != null && intent.data?.host == repo.workspace)
+            edit = repo.store.get(openId)?.takeIf { it.entityType == "task" && it.deletedAt == null }
         Alarm.schedule(c, repo)
         refreshWidgets(c)
         while (true) {
             delay(15000)
+            val previous = now
             now = ZonedDateTime.now()
+            // Rule zones can cross midnight at quarter-hour UTC offsets.
+            if (previous.toEpochSecond() / 900 != now.toEpochSecond() / 900 || previous.zone != now.zone) {
+                repo.advance()
+                Alarm.schedule(c, repo)
+                refreshWidgets(c)
+            }
         }
     }
     var added by remember { mutableStateOf<String?>(null) }
@@ -237,17 +267,26 @@ fun Home(
             }
         }
     }
-    fun label(l: Item) = if (l.inbox) c.getString(R.string.inbox) else l.title
-    val list = (lists + tags).find { it.id == selected }
+    val list = tags.find { it.id == selected }
     var limit by remember(view, selected, query) { mutableIntStateOf(100) }
     var collapsed by remember(view, selected, query) { mutableStateOf(setOf<Int>()) }
+    var expanded by remember(view, selected, query) { mutableStateOf(false) }
+    val orderKey = taskOrderKey(view, selected, query)
+    val rawOrder by key(repo, orderKey) {
+        remember(repo, orderKey) { repo.store.observeOrder(orderKey) }
+            .collectAsStateWithLifecycle(null)
+    }
+    val saved = remember(rawOrder) { decodeOrder(rawOrder) }
+    val drag = remember(repo, menu, view, selected, query, saved, collapsed, expanded) { TaskDrag() }
     val max =
         if (
+            saved.isNotEmpty() || expanded || drag.source != null || drag.drop != null ||
             list?.entityType == "tag" ||
                 view in
                     listOf(
                         R.string.planned,
                         R.string.untagged,
+                        R.string.completed,
                         R.string.not_todo,
                         R.string.overdue,
                         R.string.suggestions,
@@ -256,67 +295,31 @@ fun Home(
         )
             Int.MAX_VALUE
         else limit
-    val tasks by
-        remember(view, selected, list, today, query, max) {
-                model.query(
+    val page by
+        remember(repo, menu, view, selected, list, today, now.zone, query, max) {
+                if (menu) kotlinx.coroutines.flow.flowOf(0 to emptyList<Item>())
+                else model.query(
                     if (list?.entityType == "tag") R.string.all_tasks else view,
                     list?.listId,
                     today,
                     query,
                     max,
-                )
+                ).map { max to it }
             }
-            .collectAsStateWithLifecycle(emptyList())
+            .collectAsStateWithLifecycle(0 to emptyList<Item>())
+    val tasks = page.second
     LaunchedEffect(lists, tags) {
         if (lists.isNotEmpty()) {
-            if (selected != null && list == null) {
+            val tagId = selected
+            if (tagId != null && list == null && repo.store.get(tagId)?.let { tag ->
+                    tag.entityType == "tag" && tag.deletedAt == null && lists.any { it.id == tag.listId }
+                } != true) {
                 selected = null
                 view = R.string.day
             }
             edit?.let { if (it.version > 0 && lists.none { l -> l.id == it.listId }) edit = null }
         }
     }
-    var selecting by remember { mutableStateOf(false) }
-    var chosen by remember { mutableStateOf(setOf<String>()) }
-    var moving by remember { mutableStateOf(false) }
-    LaunchedEffect(view, selected, query) {
-        chosen = emptySet()
-        selecting = false
-    }
-    BackHandler(selecting) {
-        selecting = false
-        chosen = emptySet()
-    }
-    fun select(id: String) {
-        chosen = if (id in chosen) chosen - id else chosen + id
-    }
-    fun batch(op: String, target: String? = null) {
-        tasks
-            .filter { it.id in chosen }
-            .forEach { write(if (target != null) it.copy(listId = target) else it, op) }
-        chosen = emptySet()
-        selecting = false
-    }
-    if (moving)
-        AlertDialog(
-            onDismissRequest = { moving = false },
-            title = { Text(stringResource(R.string.choose)) },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    lists.forEach { l ->
-                        TextButton({
-                            batch("patch", l.id)
-                            moving = false
-                        }) {
-                            Text(label(l))
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton({ moving = false }) { Text(stringResource(R.string.cancel)) }
-            },
-        )
     fun swap(t: Item, other: Item?) {
         if (other != null) {
             write(t.copy(sortKey = other.sortKey))
@@ -332,14 +335,14 @@ fun Home(
                         true,
                     )
                 else if (t.notToDo) selected == null && view == R.string.not_todo
-                else if (list?.entityType == "tag")
+                else if (list != null)
                     list.id in t.tagIds || t.steps.any { list.id in it.tagIds }
-                else if (selected != null) t.listId == selected
+                else if (selected != null) false
                 else
                     when (view) {
                         R.string.not_todo -> false
                         R.string.untagged -> t.tagIds.isEmpty()
-                        R.string.day -> t.myDayDate == today || t.doing && !t.completed
+                        R.string.day -> t.inMyDay(today)
                         R.string.important -> t.important && !t.completed
                         R.string.planned -> !t.completed
                         R.string.completed -> t.completed
@@ -365,151 +368,33 @@ fun Home(
             }
         }
     var searching by remember { mutableStateOf(false) }
-    var expanded by remember(view, selected, query) { mutableStateOf(false) }
     val day = selected == null && view == R.string.day
     val account =
         if (repo.workspace == "local") stringResource(R.string.local)
         else
             c.getSharedPreferences("workspaces", 0).getString(repo.workspace + "-name", null)
                 ?: "Nordo"
-    val ordered = lists.sortedBy { it.group }
-    val smartIcons = listOf("☀", "☆", "▦", "☷", "✓", "⊘", "#", "◷", "✧")
+    val history = selected == null && query.isBlank() &&
+        (view == R.string.completed || view == R.string.overdue)
+    var openSeries by remember(view, selected, query) { mutableStateOf<String?>(null) }
     BackHandler(searching) {
         searching = false
         query = ""
     }
-    BackHandler(drawer.isOpen) { scope.launch { drawer.close() } }
-    ModalNavigationDrawer(
-        drawerState = drawer,
-        gesturesEnabled = drawer.isOpen,
-        drawerContent = {
-            ModalDrawerSheet {
-                LazyColumn(
-                    Modifier.weight(1f).padding(horizontal = 10.dp),
-                    verticalArrangement = Arrangement.Bottom,
-                ) {
-                    itemsIndexed(smart + R.string.suggestions) { i, v ->
-                        NavigationDrawerItem(
-                            { Text(stringResource(v)) },
-                            selected == null && view == v,
-                            {
-                                selected = null
-                                view = v
-                                query = ""
-                                searching = false
-                                scope.launch { drawer.close() }
-                            },
-                            icon = {
-                                Text(
-                                    smartIcons[i],
-                                    fontSize = 22.sp,
-                                    color =
-                                        if (isSystemInDarkTheme()) MaterialTheme.colorScheme.primary
-                                        else accent(v, null),
-                                )
-                            },
-                        )
-                    }
-                    item { HorizontalDivider(Modifier.padding(10.dp)) }
-                    item { Text(stringResource(R.string.tags), Modifier.padding(12.dp)) }
-                    items(tags.sortedBy { it.group }, key = { it.id }) { tag ->
-                        NavigationDrawerItem(
-                            {
-                                Text(
-                                    (tag.group.takeIf { it.isNotBlank() }?.plus(" / ") ?: "") +
-                                        tag.title
-                                )
-                            },
-                            selected == tag.id,
-                            {
-                                selected = tag.id
-                                query = ""
-                                searching = false
-                                scope.launch { drawer.close() }
-                            },
-                            icon = { Text(tag.icon.ifBlank { "#" }, color = accent(view, tag)) },
-                        )
-                    }
-                    item {
-                        TextButton(
-                            {
-                                edit =
-                                    Item(
-                                        title = "",
-                                        listId = list?.listId ?: inbox!!,
-                                        entityType = "tag",
-                                    )
-                            },
-                            enabled = inbox != null,
-                        ) {
-                            Text("＋ " + stringResource(R.string.new_tag))
-                        }
-                    }
-                    item { Text(stringResource(R.string.spaces), Modifier.padding(12.dp)) }
-                    itemsIndexed(ordered) { i, l ->
-                        if (l.group.isNotBlank() && ordered.getOrNull(i - 1)?.group != l.group)
-                            Text(
-                                l.group,
-                                Modifier.padding(14.dp),
-                                style = MaterialTheme.typography.titleSmall,
-                            )
-                        NavigationDrawerItem(
-                            { Text(label(l)) },
-                            selected == l.id,
-                            {
-                                selected = l.id
-                                query = ""
-                                searching = false
-                                scope.launch { drawer.close() }
-                            },
-                            icon = {
-                                Text(
-                                    l.icon.ifBlank { if (l.inbox) "⌂" else "☰" },
-                                    color =
-                                        if (isSystemInDarkTheme()) MaterialTheme.colorScheme.primary
-                                        else accent(view, l),
-                                    fontSize = 20.sp,
-                                )
-                            },
-                        )
-                    }
-                }
-                HorizontalDivider()
-                TextButton(
-                    {
-                        val id = uid()
-                        edit = Item(id, "", id, "list")
-                    },
-                    Modifier.padding(8.dp),
-                ) {
-                    Text("＋   " + stringResource(R.string.new_list))
-                }
-                Row(
-                    Modifier.fillMaxWidth().padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Surface(
-                        onClick = { settings = true },
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary,
-                    ) {
-                        Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
-                            Text(account.take(1).uppercase(), fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    Column(
-                        Modifier.weight(1f).padding(horizontal = 12.dp).clickable {
-                            settings = true
-                        }
-                    ) {
-                        Text(account, style = MaterialTheme.typography.titleMedium)
-                        Text("Nordo", style = MaterialTheme.typography.bodySmall)
-                    }
-                    Tool("⚙", R.string.settings) { settings = true }
-                }
-            }
-        },
-    ) {
+    if (menu) {
+        MainMenu(
+            tags, selected, view, account, inbox != null,
+            open = { tag, destination ->
+                selected = tag
+                view = destination
+                query = ""
+                searching = false
+                menu = false
+            },
+            create = { edit = Item(title = "", listId = list?.listId ?: inbox!!, entityType = "tag") },
+            settings = { settings = true },
+        )
+    } else {
         Box(Modifier.fillMaxSize()) {
             Landscape(accent(view, list), day)
             Scaffold(
@@ -530,17 +415,6 @@ fun Home(
                             searching = !searching
                             query = ""
                         }
-                        TextButton({
-                            selecting = !selecting
-                            chosen = emptySet()
-                        }) {
-                            Text(
-                                stringResource(
-                                    if (selecting) R.string.cancel else R.string.select_items
-                                ),
-                                color = Color.White,
-                            )
-                        }
                         if (list != null && !list.inbox)
                             Tool("•••", R.string.settings) { edit = list }
                     }
@@ -556,7 +430,7 @@ fun Home(
                         }
                     else {
                         Text(
-                            list?.let { label(it) } ?: stringResource(view),
+                            list?.title ?: stringResource(view),
                             Modifier.padding(horizontal = 6.dp),
                             style = MaterialTheme.typography.headlineLarge,
                             fontWeight = FontWeight.Bold,
@@ -576,38 +450,30 @@ fun Home(
                             )
                     }
                     Spacer(Modifier.height(16.dp))
-                    if (selecting)
-                        Row(
-                            Modifier.background(
-                                    MaterialTheme.colorScheme.surface,
-                                    RoundedCornerShape(8.dp),
-                                )
-                                .horizontalScroll(rememberScrollState())
-                        ) {
-                            TextButton({ batch("complete") }) {
-                                Text(stringResource(R.string.done))
-                            }
-                            TextButton({ moving = true }) { Text(stringResource(R.string.move)) }
-                            TextButton({ batch("delete") }) {
-                                Text(stringResource(R.string.delete_task))
-                            }
-                        }
-                    val completed = rows.filter { it.completed }
+                    val completedRows = remember(rows) { completedNewestFirst(rows.filter { it.completed }) }
+                    val sections = remember(rows, saved, selected, history, now) {
+                        TaskSections(saved, selected, history)
+                    }
                     val planning = selected == null && view == R.string.planned && query.isBlank()
-                    val active =
-                        rows
+                    val taskList = key(view, selected, query) { rememberLazyListState() }
+                    // Keep the viewport at the same slot when its first keyed row moves.
+                    var dropViewport by remember(taskList) { mutableStateOf<Pair<Int, Int>?>(null) }
+                    LaunchedEffect(taskList, saved) {
+                        dropViewport?.let { (index, offset) -> taskList.requestScrollToItem(index, offset) }
+                        dropViewport = null
+                    }
+                    val (ordered, allGroups) = remember(sections, planning, day, query) {
+                        val base = rows
                             .filterNot { it.completed }
                             .let { tasks ->
                                 if (planning)
                                     tasks.sortedWith(
                                         compareBy({ it.dueDate ?: "9999-99-99" }, { it.dueTime })
                                     )
-                                else if (day) tasks.sortedByDescending { it.doing } else tasks
+                                else if (day && query.isBlank()) tasks.sortedByDescending { it.doing } else tasks
                             }
-                    val taskList = key(view, selected, query) { rememberLazyListState() }
-                    val groups =
-                        if (planning || day && query.isBlank())
-                            active.groupBy { task ->
+                        val grouped = if (planning || day && query.isBlank())
+                            base.groupBy { task ->
                                 val date = task.dueDate
                                 when {
                                     !planning ->
@@ -625,8 +491,45 @@ fun Home(
                                         R.string.week_ahead
                                     else -> R.string.later
                                 }
-                            }
+                            }.mapValues { sections.arrange(it.value) }
                         else null
+                        (grouped?.values?.flatten() ?: sections.arrange(base)) to grouped
+                    }
+                    BackHandler(drag.source != null) { drag.cancel() }
+                    LaunchedEffect(drag, drag.source, drag.drop, page) {
+                        if (drag.source == null && drag.drop == null) return@LaunchedEffect
+                        if (!drag.unchanged(tasks)) {
+                            drag.cancel()
+                            return@LaunchedEffect
+                        }
+                        val move = drag.drop ?: return@LaunchedEffect
+                        if (page.first != Int.MAX_VALUE) return@LaunchedEffect
+                        try {
+                            val segment = sections.segments[move.from] ?: return@LaunchedEffect
+                            val ids = movedOrder(saved, segment, move.from, move.to, move.after)
+                                ?: return@LaunchedEffect
+                            val live = repo.store.taskIds().toHashSet()
+                            if (live.containsAll(segment) && repo.store.meta(orderKey) == rawOrder) {
+                                dropViewport = taskList.firstVisibleItemIndex to taskList.firstVisibleItemScrollOffset
+                                repo.store.set(Meta(orderKey, json.encodeToString(ids.filter { it in live })))
+                            }
+                        } catch (e: Exception) {
+                            if (e is CancellationException) throw e
+                            dropViewport = null
+                            scope.launch { messages.showSnackbar(c.getString(R.string.failed)) }
+                        } finally {
+                            drag.cancel()
+                        }
+                    }
+                    val visibleLimit = if (history) Int.MAX_VALUE else limit
+                    val active = ordered.take(visibleLimit)
+                    val completed = completedRows.take(visibleLimit - active.size)
+                    var remaining = visibleLimit
+                    val groups = allGroups?.mapValues {
+                        val visible = it.value.take(remaining)
+                        remaining -= visible.size
+                        visible
+                    }?.filterValues { it.isNotEmpty() }
                     LaunchedEffect(added, active, collapsed) {
                         val id = added ?: return@LaunchedEffect
                         var index = active.indexOfFirst { it.id == id }
@@ -647,7 +550,7 @@ fun Home(
                             }
                         }
                         if (index >= 0) {
-                            taskList.scrollToItem(index)
+                            taskList.requestScrollToItem(index)
                             added = null
                         }
                     }
@@ -685,8 +588,10 @@ fun Home(
                         }
                     } else
                         LazyColumn(
-                            Modifier.weight(1f).fillMaxWidth().testTag("tasks"),
+                            Modifier.weight(1f).fillMaxWidth().testTag("tasks")
+                                .then(drag.gestures(taskList, sections, page, selected != null)),
                             state = taskList,
+                            userScrollEnabled = drag.source == null,
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             fun cards(items: List<Item>) {
@@ -695,14 +600,10 @@ fun Home(
                                         t,
                                         tags,
                                         list?.takeIf { it.entityType == "tag" }?.id,
-                                        selecting,
-                                        t.id in chosen,
                                         today,
-                                        { if (selecting) select(t.id) else edit = t },
-                                        {
-                                            selecting = true
-                                            select(t.id)
-                                        },
+                                        { edit = t },
+                                        drag.row(t.id, sections.segments[t.id], page),
+                                        drag.source != null,
                                     ) { updated, op ->
                                         write(updated, op, t)
                                     }
@@ -734,6 +635,24 @@ fun Home(
                                     }
                                     if (section !in collapsed) cards(group)
                                 }
+                            } else if (history) {
+                                (if (onlyDone) completed else active).groupBy { it.series }.forEach { (series, entries) ->
+                                    val first = entries.first()
+                                    if (first.recurrence == null && first.recurrenceId == null)
+                                        cards(entries)
+                                    else {
+                                        val instances = if (onlyDone) entries else entries.sortedByDescending { it.dueDate }
+                                        val show = openSeries == series
+                                        item(key = "history/$series") {
+                                            HistoryHeader(instances.first().title, instances.size, show) {
+                                                openSeries = if (show) null else series
+                                            }
+                                        }
+                                        if (show) items(instances, key = { it.id }) { t ->
+                                            HistoryEntry(t, { edit = t }) { op -> write(t, op, t) }
+                                        }
+                                    }
+                                }
                             } else cards(active)
                             if (completed.isNotEmpty() && !onlyDone)
                                 item {
@@ -753,8 +672,8 @@ fun Home(
                                         )
                                     }
                                 }
-                            if (expanded || onlyDone || query.isNotBlank()) cards(completed)
-                            if (tasks.size == max)
+                            if (!history && (expanded || onlyDone || query.isNotBlank())) cards(completed)
+                            if (rows.size > visibleLimit || tasks.size == max)
                                 item {
                                     TextButton({ limit += 100 }) {
                                         Text(stringResource(R.string.more), color = Color.White)
@@ -790,7 +709,11 @@ fun Home(
                             view = R.string.all_tasks
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Tool("☰", R.string.menu) { scope.launch { drawer.open() } }
+                        Tool("☰", R.string.menu) {
+                            searching = false
+                            query = ""
+                            menu = true
+                        }
                         Surface(
                             Modifier.weight(1f).padding(vertical = 10.dp),
                             shape = RoundedCornerShape(10.dp),
@@ -832,16 +755,12 @@ fun Home(
     edit?.let { item ->
         Edit(
             item,
-            lists,
             {
                 edit = null
                 draftId = null
             },
             { delta ->
-                val group =
-                    if (item.entityType == "list") lists
-                    else if (item.entityType == "tag") tags else rows
-                swap(item, group.getOrNull(group.indexOfFirst { it.id == item.id } + delta))
+                swap(item, tags.getOrNull(tags.indexOfFirst { it.id == item.id } + delta))
                 edit = null
             },
             repo,
@@ -861,7 +780,6 @@ fun Home(
 @Composable
 fun Edit(
     item: Item,
-    lists: List<Item>,
     close: () -> Unit,
     shift: (Int) -> Unit,
     repo: Repo,
@@ -933,8 +851,10 @@ fun Edit(
     var invalid by remember { mutableStateOf(false) }
     val permission =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    val scroll = rememberScrollState()
+    val stepDrag = remember { StepDrag(scroll) }
     DetailPage(
-        onDismissRequest = close,
+        onDismissRequest = { if (!stepDrag.cancel()) close() },
         title = {
             Text(
                 stringResource(
@@ -945,7 +865,8 @@ fun Edit(
         text = {
             Column(
                 Modifier.fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
+                    .then(stepDrag.viewport)
+                    .verticalScroll(scroll)
                     .padding(vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -964,12 +885,12 @@ fun Edit(
                         Text(
                             stringResource(
                                 if (t.entityType == "tag") R.string.new_tag
-                                else if (t.entityType == "list") R.string.new_list else R.string.add
+                                else R.string.add
                             )
                         )
                     },
                 )
-                if (!draft && item.title.isNotEmpty())
+                if (item.entityType == "tag" && !draft && item.title.isNotEmpty())
                     Row {
                         TextButton({ shift(-1) }) { Text(stringResource(R.string.sort_up)) }
                         TextButton({ shift(1) }) { Text(stringResource(R.string.sort_down)) }
@@ -1010,8 +931,6 @@ fun Edit(
                         { t = t.copy(icon = it) },
                         label = { Text(stringResource(R.string.icon)) },
                     )
-                    if (t.entityType == "list" && repo.workspace != "local" && item.version > 0)
-                        Members(repo, t.id, close)
                 }
                 if (t.entityType == "task") {
                     if (!t.completed)
@@ -1090,67 +1009,35 @@ fun Edit(
                         },
                     )
                     Text(stringResource(R.string.steps))
-                    t.steps.forEachIndexed { index, s ->
-                        if (t.steps.size > 1)
-                            Row {
-                                for (delta in listOf(-1, 1)) {
-                                    val i = index + delta
-                                    TextButton(
-                                        {
-                                            val ordered = t.steps.toMutableList()
-                                            ordered.add(i, ordered.removeAt(index))
-                                            t = t.copy(steps = ordered)
-                                        },
-                                        enabled = i in t.steps.indices,
-                                    ) {
-                                        Text(
-                                            stringResource(
-                                                if (delta < 0) R.string.sort_up
-                                                else R.string.sort_down
-                                            )
-                                        )
-                                    }
-                                }
-                            }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(
-                                s.completed,
-                                { checked ->
-                                    t =
-                                        t.copy(
-                                            steps =
-                                                t.steps.map {
-                                                    if (it.id == s.id) s.copy(completed = checked)
-                                                    else it
-                                                }
-                                        )
-                                },
-                            )
-                            OutlinedTextField(
-                                s.title,
-                                { value ->
-                                    t =
-                                        t.copy(
-                                            steps =
-                                                t.steps.map {
-                                                    if (it.id == s.id) s.copy(title = value) else it
-                                                }
-                                        )
-                                },
-                                Modifier.weight(1f),
-                            )
-                            TextButton({
-                                target = if (target == s.id) null else s.id
-                                filter = ""
-                            }) {
-                                Text("# " + s.tagIds.size)
-                            }
-                            TextButton({
-                                if (target == s.id) target = null
-                                t = t.copy(steps = t.steps.filterNot { it.id == s.id })
-                            }) {
-                                Text("×")
-                            }
+                    stepDrag.Rows(t.steps, { t = t.copy(steps = it) }) { s ->
+                        Checkbox(
+                            s.completed,
+                            { checked ->
+                                t = t.copy(steps = t.steps.map {
+                                    if (it.id == s.id) it.copy(completed = checked) else it
+                                })
+                            },
+                        )
+                        OutlinedTextField(
+                            s.title,
+                            { value ->
+                                t = t.copy(steps = t.steps.map {
+                                    if (it.id == s.id) it.copy(title = value) else it
+                                })
+                            },
+                            Modifier.weight(1f),
+                        )
+                        TextButton({
+                            target = if (target == s.id) null else s.id
+                            filter = ""
+                        }) {
+                            Text("# " + s.tagIds.size)
+                        }
+                        IconButton({
+                            if (target == s.id) target = null
+                            t = t.copy(steps = t.steps.filterNot { it.id == s.id })
+                        }) {
+                            Text("×")
                         }
                     }
                     Row {
@@ -1170,7 +1057,7 @@ fun Edit(
                         }
                     }
                     HorizontalDivider()
-                    FilterChip(
+                    if (t.recurrence == null) FilterChip(
                         t.myDayDate == LocalDate.now().toString(),
                         {
                             t =
@@ -1550,30 +1437,6 @@ fun Edit(
                         minLines = 3,
                         label = { Text(stringResource(R.string.notes)) },
                     )
-                    TextButton(
-                        {
-                            t =
-                                t.copy(
-                                    listId =
-                                        lists[
-                                                (lists.indexOfFirst { it.id == t.listId } + 1) %
-                                                    lists.size]
-                                            .id
-                                )
-                        },
-                        enabled = lists.isNotEmpty(),
-                    ) {
-                        Text(
-                            stringResource(R.string.move) +
-                                " · " +
-                                (lists
-                                    .find { it.id == t.listId }
-                                    ?.let {
-                                        if (it.inbox) context.getString(R.string.inbox)
-                                        else it.title
-                                    } ?: "")
-                        )
-                    }
                     if (!draft)
                         TextButton({
                             save(
@@ -1606,12 +1469,7 @@ fun Edit(
                     AlertDialog(
                         onDismissRequest = { confirm = false },
                         text = {
-                            Text(
-                                stringResource(
-                                    if (t.entityType == "tag") R.string.tag_delete
-                                    else R.string.confirm_delete
-                                ) + (if (t.entityType == "tag") " (" + affected + ")" else "")
-                            )
+                            Text(stringResource(R.string.tag_delete) + " ($affected)")
                         },
                         confirmButton = {
                             TextButton({ save(item, "delete") }) {

@@ -1,11 +1,13 @@
 package io.github.nigh.nordo
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.room.withTransaction
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.encodeToString
 import org.junit.*
 
 class OfflineTest {
@@ -14,6 +16,7 @@ class OfflineTest {
     @Test
     fun createThenReopen() {
         val title = "Read " + uid()
+        ui.onNodeWithText(ui.activity.getString(R.string.day)).performClick()
         ui.onNodeWithText(ui.activity.getString(R.string.add)).performTextInput(title)
         ui.waitUntil(10000) {
             ui.onAllNodes(hasText("+") and isEnabled()).fetchSemanticsNodes().size == 1
@@ -21,6 +24,7 @@ class OfflineTest {
         ui.onNodeWithText("+").performClick()
         ui.waitUntil(10000) { ui.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }
         ui.activityRule.scenario.recreate()
+        ui.onNodeWithText(ui.activity.getString(R.string.day)).performClick()
         ui.waitUntil(10000) { ui.onAllNodesWithTag("tasks").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithTag("tasks").performScrollToNode(hasText(title))
         ui.waitUntil(10000) { ui.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }
@@ -76,6 +80,202 @@ class OfflineTest {
             Assert.assertTrue(repo.store.get(t.id)!!.completed)
         }
         repo.db.close()
+        menuAndOrdering()
+    }
+
+    private fun menuAndOrdering() {
+        fun label(id: Int) = ui.activity.getString(id)
+        fun nav(id: Int) = ui.onNodeWithText(label(id))
+        fun back() = InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        fun top(node: SemanticsNodeInteraction) = node.fetchSemanticsNode().boundsInRoot.top
+        fun move(source: SemanticsNodeInteraction, target: SemanticsNodeInteraction) {
+            val a = source.fetchSemanticsNode().boundsInRoot
+            val b = target.fetchSemanticsNode().boundsInRoot
+            source.performTouchInput {
+                down(center)
+                advanceEventTime(700)
+                move()
+                val distance = b.center.y - a.center.y + b.height / 4
+                repeat(12) { moveBy(Offset(0f, distance / 12), 16) }
+                up()
+            }
+        }
+        val repo = Repo(ui.activity)
+        val inbox = runBlocking { repo.store.meta("inbox")!! }
+        val prefix = uid().take(6)
+        val tags = List(20) { Item(title = "$prefix tag $it", entityType = "tag", listId = inbox, sortKey = "00%02d".format(it)) }
+        val tasks = List(3) {
+            Item(title = "$prefix $it", listId = inbox, important = true, sortKey = "000$it",
+                steps = if (it == 0) listOf(Step(title = "alpha"), Step(title = "beta")) else emptyList())
+        }
+        val key = "taskOrder/v1/smart/all_tasks"
+        val important = "taskOrder/v1/smart/important"
+        val before = runBlocking { repo.store.meta(key) }
+        val other = runBlocking { repo.store.meta(important) }
+        try {
+            runBlocking {
+                repo.db.withTransaction {
+                    (tags + tasks).forEach { repo.store.put(it) }
+                    repo.store.set(Meta(key, "[]"))
+                    repo.store.set(Meta(important, "[]"))
+                }
+            }
+            ui.activityRule.scenario.recreate()
+            val first = listOf(R.string.day, R.string.important, R.string.planned)
+            val second = listOf(R.string.all_tasks, R.string.overdue, R.string.completed)
+            for (row in listOf(first, second)) {
+                Assert.assertEquals(1, row.map { top(nav(it)) }.distinct().size)
+            }
+            Assert.assertTrue(top(nav(first.first())) < top(nav(second.first())))
+            ui.waitUntil(5000) { ui.onAllNodesWithText(tags.first().title).fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithTag("menuTags").performTouchInput { swipeUp() }
+            ui.onNodeWithTag("menuTags").performScrollToNode(hasText(tags.last().title))
+            nav(R.string.more_views).performClick()
+            for (id in listOf(R.string.not_todo, R.string.untagged, R.string.suggestions)) nav(id).assertIsDisplayed()
+            back()
+            nav(R.string.suggestions).assertDoesNotExist()
+            nav(R.string.more_views).performClick()
+            nav(R.string.untagged).performClick()
+            ui.onNodeWithTag("tasks").assertIsDisplayed()
+            back()
+            ui.waitUntil(5000) { nav(R.string.more_views).isDisplayed() }
+            nav(R.string.more_views).assertIsDisplayed()
+            fun task(i: Int) = ui.onNodeWithText(tasks[i].title)
+            fun open(id: Int) {
+                nav(id).performClick()
+                ui.waitUntil(5000) { ui.onAllNodesWithText(tasks.last().title).fetchSemanticsNodes().isNotEmpty() }
+            }
+            open(R.string.all_tasks)
+            ui.onNodeWithText("Select").assertDoesNotExist()
+            ui.onNodeWithText("选择").assertDoesNotExist()
+            move(task(0), task(2))
+            ui.waitUntil(5000) { task(2).isDisplayed() && task(0).isDisplayed() && top(task(0)) > top(task(2)) }
+            Assert.assertTrue(top(task(1)) < top(task(2)))
+            back()
+            open(R.string.important)
+            Assert.assertTrue(top(task(0)) < top(task(1)) && top(task(1)) < top(task(2)))
+            ui.activityRule.scenario.recreate()
+            open(R.string.all_tasks)
+            ui.waitUntil(5000) { task(2).isDisplayed() && task(0).isDisplayed() && top(task(0)) > top(task(2)) }
+            val reopened = Repo(ui.activity)
+            try {
+                runBlocking {
+                    Assert.assertEquals(tasks, tasks.map { reopened.store.get(it.id) })
+                    Assert.assertTrue(reopened.store.pending().isEmpty())
+                    Assert.assertEquals(listOf(tasks[1].id, tasks[2].id, tasks[0].id),
+                        json.decodeFromString<List<String>>(reopened.store.meta(key)!!).take(3))
+                }
+            } finally { reopened.db.close() }
+            task(0).performClick()
+            fun handle(name: String) = ui.onNodeWithContentDescription(label(R.string.reorder) + " " + name)
+            handle("beta").performScrollTo()
+            move(handle("alpha"), handle("beta"))
+            Assert.assertTrue(top(handle("alpha")) > top(handle("beta")))
+            nav(R.string.save).performClick()
+            ui.waitUntil(5000) {
+                runBlocking { repo.store.get(tasks[0].id)?.steps == tasks[0].steps.reversed() }
+            }
+            task(1).performTouchInput { swipeRight() }
+            ui.waitUntil(5000) { runBlocking { repo.store.get(tasks[1].id)?.myDayDate != null } }
+        } finally {
+            runBlocking {
+                repo.db.withTransaction {
+                    (tasks + tags).forEach { repo.store.put(it.copy(deletedAt = java.time.Instant.now().toString())) }
+                    repo.store.set(Meta(key, before ?: "[]"))
+                    repo.store.set(Meta(important, other ?: "[]"))
+                }
+            }
+            repo.db.close()
+        }
+    }
+}
+
+class HistoryTest {
+    @get:org.junit.Rule val ui = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun expandCompleteAndReturn() {
+        val repo = Repo(ui.activity)
+        fun label(id: Int) = ui.activity.getString(id)
+        fun back() = InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        val today = java.time.LocalDate.now()
+        val title = "Daily " + uid()
+        val first = runBlocking {
+            repo.init()
+            Item(
+                title = title, listId = repo.store.meta("inbox")!!,
+                dueDate = today.minusDays(3).toString(), recurrence = Rule("daily"),
+            ).also { repo.write(it) }
+        }
+        try {
+            ui.onNodeWithText(label(R.string.overdue)).performClick()
+            ui.waitUntil(5000) { ui.onAllNodesWithText(title).fetchSemanticsNodes().size == 1 }
+            ui.onNodeWithText(title).performClick()
+            val middle = today.minusDays(2).toString()
+            val child = ui.onNodeWithText(middle, substring = true)
+            Assert.assertTrue(child.fetchSemanticsNode().boundsInRoot.left >
+                ui.onNodeWithText(title).fetchSemanticsNode().boundsInRoot.left)
+            child.performClick()
+            ui.onNodeWithText(label(R.string.task_details)).assertExists()
+            back()
+            ui.onNodeWithText(middle, substring = true).assertExists()
+            ui.onNodeWithContentDescription("${label(R.string.done)} $title $middle").performClick()
+            ui.waitUntil(5000) { ui.onAllNodesWithText(middle, substring = true).fetchSemanticsNodes().isEmpty() }
+            back()
+            ui.onNodeWithText(label(R.string.completed)).performClick()
+            ui.waitUntil(5000) { ui.onAllNodesWithTag("tasks").fetchSemanticsNodes().isNotEmpty() }
+            ui.onNodeWithTag("tasks").performScrollToNode(hasText(title))
+            ui.onNodeWithText(title).performClick()
+            val completed = hasText(middle, substring = true) and hasText(label(R.string.completed_on), substring = true)
+            ui.onNodeWithTag("tasks").performScrollToNode(completed)
+            val position = ui.onNode(completed).fetchSemanticsNode().boundsInRoot.top
+            ui.onNode(completed).performTouchInput { longClick() }
+            Assert.assertEquals(position, ui.onNode(completed).fetchSemanticsNode().boundsInRoot.top)
+            runBlocking {
+                val rows = repo.store.all().filter { it.series == first.id }
+                Assert.assertEquals(4, rows.size)
+                Assert.assertEquals(middle, rows.single { it.completed }.dueDate)
+            }
+        } finally {
+            runBlocking { repo.store.all().filter { it.series == first.id }.forEach { repo.write(it, "delete") } }
+            repo.db.close()
+        }
+    }
+}
+
+class AdvanceTest {
+    @Test
+    fun queueAndTombstones() = runBlocking {
+        val c = InstrumentationRegistry.getInstrumentation().targetContext
+        val repo = Repo(c, uid())
+        val list = uid()
+        val now = java.time.Instant.parse("2026-12-24T01:00:00Z")
+        val first = Item(title = "Daily", listId = list, dueDate = "2026-12-21",
+            recurrence = Rule("daily", timeZone = "UTC"), version = 4)
+        try {
+            repo.store.put(Item(list, "Shared", list, "list"))
+            repo.store.put(first)
+            repo.advance(now)
+            repo.store.set(Meta("roles", """{"$list":"viewer"}"""))
+            repo.advance(now)
+            Assert.assertTrue(repo.store.pending().isEmpty())
+            repo.store.set(Meta("roles", """{"$list":"editor"}"""))
+            repo.advance(now)
+            repo.advance(now)
+            val queue = repo.store.pending()
+            Assert.assertEquals(listOf(first.id, derived(first.id, "1"), derived(first.id, "2")),
+                queue.map { it.entityId })
+            Assert.assertTrue(queue.all { it.operation == "advance" && it.body.contains("\"patch\":{}") })
+            Assert.assertEquals(first, repo.store.get(first.id))
+            val imported = first.copy(id = uid())
+            repo.store.put(imported)
+            repo.store.put(imported.successor(now, true)!!.copy(id = uid(), deletedAt = now.toString()))
+            repo.advance(now)
+            Assert.assertEquals(queue, repo.store.pending())
+        } finally {
+            repo.db.close()
+            c.deleteDatabase("nordo-${repo.workspace}.db")
+        }
     }
 }
 
@@ -130,6 +330,24 @@ class ConnectedTest {
                 Assert.assertTrue(repo.store.pending().isEmpty())
                 Assert.assertTrue(repo.store.get(t.id)!!.version > 0)
                 Assert.assertEquals(t.myDayDate, repo.store.get(t.id)!!.myDayDate)
+                val today = java.time.LocalDate.now()
+                val daily = Item(
+                    title = "Offline series", listId = inbox, recurrence = Rule("daily"),
+                    dueDate = today.minusDays(3).toString(),
+                    reminder = today.minusDays(3).atTime(9, 0).atZone(java.time.ZoneId.systemDefault())
+                        .toInstant().toString(),
+                )
+                repo.write(daily)
+                val middle = repo.store.get(derived(daily.id, "1"))!!
+                repo.write(middle, "complete")
+                repo.sync()
+                Assert.assertTrue(repo.store.pending().isEmpty())
+                Assert.assertTrue(repo.store.rejected().first().isEmpty())
+                val rows = repo.store.all().filter { it.series == daily.id }
+                Assert.assertEquals(4, rows.size)
+                Assert.assertTrue(rows.all { it.version > 0 })
+                Assert.assertEquals(middle.id, rows.single { it.completed }.id)
+                Assert.assertEquals(today.toString(), rows.single { it.inMyDay(today.toString()) }.dueDate)
             } finally {
                 repo.db.close()
             }
@@ -154,6 +372,10 @@ class CrossDeviceTest {
             val repo = Repo(context, ws)
             try {
                 val rows = repo.store.all().associateBy { it.title }
+                val key = "taskOrder/v1/smart/all_tasks"
+                val local = listOf("Order B", "Order C", "Order A").map { rows.getValue(it).id }
+                repo.store.set(Meta(key, json.encodeToString(local)))
+                Assert.assertTrue(repo.store.pending().isEmpty())
                 val recurring = rows.getValue("Recurring")
                 repo.write(recurring, "complete")
                 repo.write(rows.getValue("Merge").copy(notes = "Android change"))
@@ -180,6 +402,10 @@ class CrossDeviceTest {
                 Assert.assertTrue(after.any { it.title == "Web title" })
                 Assert.assertFalse(after.any { it.title == "Delete" })
                 Assert.assertTrue(after.single { it.title == "Web" }.important)
+                val ordered = orderedIds(after.filter { it.title.startsWith("Order ") }.map { it.id },
+                    json.decodeFromString<List<String>>(repo.store.meta(key)!!))
+                Assert.assertEquals(local, ordered)
+                for (id in local) Assert.assertEquals(rows.values.single { it.id == id }, after.single { it.id == id })
             } finally {
                 repo.db.close()
             }
@@ -285,7 +511,6 @@ class LoginDialogTest {
     @Test
     fun reopenWithoutPassword() {
         fun label(id: Int) = ui.activity.getString(id)
-        ui.onNodeWithContentDescription(label(R.string.menu)).performClick()
         ui.onNodeWithContentDescription(label(R.string.settings)).performClick()
         ui.onNodeWithText(label(R.string.server)).assertDoesNotExist()
         fun open() {

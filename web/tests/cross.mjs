@@ -68,6 +68,9 @@ try {
     "Delete",
     "Android",
     "Web",
+    "Order A",
+    "Order B",
+    "Order C",
   ]) {
     await add.fill(name);
     await add.press("Enter");
@@ -77,6 +80,17 @@ try {
   await page.locator("aside label select").selectOption("daily");
   await page.getByText("Save", { exact: true }).click();
   await until(async () => (await snapshot()).some((t) => t.recurrence));
+  const order = async () =>
+    (await page.locator(".task .name > span").allTextContents())
+      .map((text) => text.trim()).filter((text) => text.startsWith("Order "));
+  const stable = (changes) => changes.filter((t) => t.title?.startsWith("Order "))
+    .map(({ id, sortKey, version }) => [id, sortKey, version]).sort();
+  const initial = stable(await snapshot());
+  assert.equal(initial.length, 3);
+  const grip = (name) => row(name).getByRole("button", { name: /Reorder/ });
+  await grip("Order C").click();
+  await grip("Order A").click();
+  await until(async () => (await order()).join() === "Order C,Order A,Order B");
   const test = spawn("docker", [
     "exec",
     box,
@@ -134,6 +148,8 @@ try {
     async () =>
       (await row("Android").locator('svg[fill="currentColor"]').count()) > 0,
   );
+  assert.deepEqual(stable(final), initial);
+  assert.deepEqual(await order(), ["Order C", "Order A", "Order B"]);
   console.log("Cross-device convergence passed");
 } finally {
   await browser.close();

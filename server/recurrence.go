@@ -110,6 +110,12 @@ func advance(tx *sql.Tx, b M, now time.Time) {
 	if date == "" {
 		return
 	}
+	if b["completed"] != true {
+		var rule Rule
+		check(json.Unmarshal([]byte(enc(b["recurrence"])), &rule))
+		zone, err := time.LoadLocation(rule.TimeZone)
+		require(err == nil && rule.Basis != "completed" && date <= now.In(zone).Format(time.DateOnly), 422, "recurrence")
+	}
 	series := str(b["recurrenceId"])
 	if series == "" {
 		series = str(b["id"])
@@ -119,9 +125,12 @@ func advance(tx *sql.Tx, b M, now time.Time) {
 	seq, _ := strconv.Atoi(str(b["sequence"]))
 	s := strconv.Itoa(seq + 1)
 	id := uuid.NewSHA1(uuid.MustParse(series), []byte(s)).String()
-	var count int
-	check(tx.QueryRow("select count(*) from entities where id=?", id).Scan(&count))
-	if count != 0 {
+	// Imported instances retain their own IDs. Reuse them even after reopening an earlier date.
+	var exists bool
+	check(tx.QueryRow(`select exists(select 1 from entities where id=?) or
+		exists(select 1 from entities where kind='task' and json_extract(body,'$.recurrenceId')=?
+			and json_extract(body,'$.sequence')=?)`, id, series, s).Scan(&exists))
+	if exists {
 		return
 	}
 	next := M{}

@@ -39,7 +39,13 @@ class CompleteItem : ActionCallback {
     }
 }
 
-class ChooseList : ActionCallback {
+private suspend fun Repo.widgetItems(): List<Item> {
+    val all = store.all()
+    val authorized = all.filter { it.entityType == "list" }.map { it.id }.toSet()
+    return all.filter { it.listId in authorized && (it.entityType == "tag" || it.entityType == "task") }
+}
+
+class ChooseTag : ActionCallback {
     override suspend fun onAction(
         context: Context,
         glanceId: GlanceId,
@@ -50,7 +56,7 @@ class ChooseList : ActionCallback {
         val ids =
             try {
                 listOf("") +
-                    repo.store.all().filter { it.entityType in listOf("list", "tag") }.map { it.id }
+                    repo.widgetItems().filter { it.entityType == "tag" }.map { it.id }
             } finally {
                 repo.db.close()
             }
@@ -79,7 +85,9 @@ class TasksWidget : GlanceAppWidget() {
                     produceState<List<Item>>(emptyList()) {
                         val repo = Repo(context, ws)
                         try {
-                            value = repo.store.all()
+                            repo.advance()
+                            Alarm.schedule(context, repo)
+                            value = repo.widgetItems()
                         } finally {
                             repo.db.close()
                         }
@@ -87,18 +95,16 @@ class TasksWidget : GlanceAppWidget() {
                 }
             val current =
                 context.getSharedPreferences("widgets", 0).getString(ws + id.toString(), "")
-            val list = items.find { it.id == current && it.entityType in listOf("list", "tag") }
-            val title =
-                if (list?.inbox == true) context.localized().getString(R.string.inbox)
-                else list?.title ?: context.localized().getString(R.string.day)
+            val list = items.find { it.id == current && it.entityType == "tag" }
+            val title = list?.title ?: context.localized().getString(R.string.day)
+            val today = LocalDate.now().toString()
             val visible = items.filter {
                 it.entityType == "task" &&
                     !it.notToDo &&
                     !it.completed &&
-                    (if (list == null) it.doing || it.myDayDate == LocalDate.now().toString()
-                    else if (list.entityType == "tag")
-                        list.id in it.tagIds || it.steps.any { s -> list.id in s.tagIds }
-                    else it.listId == list.id)
+                    (if (list == null) it.inMyDay(today)
+                    else it.listId == list.listId &&
+                        (list.id in it.tagIds || it.steps.any { s -> list.id in s.tagIds }))
             }
 
             val style = TextStyle(color = ColorProvider(Color(0xff244982)))
@@ -107,7 +113,7 @@ class TasksWidget : GlanceAppWidget() {
                     Text(
                         title,
                         GlanceModifier.defaultWeight()
-                            .clickable(actionRunCallback<ChooseList>())
+                            .clickable(actionRunCallback<ChooseTag>())
                             .padding(8.dp),
                         style,
                     )
@@ -117,7 +123,9 @@ class TasksWidget : GlanceAppWidget() {
                                 actionStartActivity(
                                     Intent(context, MainActivity::class.java)
                                         .setAction("io.github.nigh.nordo.ADD")
-                                        .putExtra("list", list?.id)
+                                        .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                                        .setData(android.net.Uri.parse("nordo-add://$ws/${list?.id.orEmpty()}"))
+                                        .putExtra("tag", list?.id)
                                 )
                             )
                             .padding(8.dp),

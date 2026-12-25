@@ -129,6 +129,10 @@ func Open(dir, origin string) (*App, error) {
 			return nil, e
 		}
 	}
+	if _, err = db.Exec(`create index if not exists taskSeries on entities(json_extract(body,'$.recurrenceId'),json_extract(body,'$.sequence')) where kind='task';
+		create index if not exists personalTask on entities(json_extract(body,'$.taskId')) where kind='personal'`); err != nil {
+		return nil, err
+	}
 	if err = db.QueryRow("select count(*) from users").Scan(&n); err != nil {
 		return nil, err
 	}
@@ -349,9 +353,10 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		check(e)
 		reply(w, M{"file": filepath.Base(path)})
 	case "GET sync/state":
-		var epoch string
-		check(a.DB.QueryRow("select v from settings where k='epoch'").Scan(&epoch))
-		reply(w, M{"epoch": epoch, "generation": u.Generation, "tagVersion": 1})
+		var epoch, roles string
+		check(a.DB.QueryRow(`select (select v from settings where k='epoch'),
+			json_group_object(list,role) from members where user=?`, u.ID).Scan(&epoch, &roles))
+		reply(w, M{"epoch": epoch, "generation": u.Generation, "tagVersion": 1, "advanceVersion": 1, "roles": json.RawMessage(roles)})
 	case "GET auth/me":
 		reply(w, u)
 	case "POST auth/logout":

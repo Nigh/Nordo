@@ -71,6 +71,7 @@ private fun api(url: String, token: String = "", body: JsonElement? = null): Jso
 }
 
 private class Stale : Exception()
+private class UpgradeRequired : Exception()
 
 private fun JsonObject.text(k: String) = getValue(k).jsonPrimitive.content
 
@@ -160,16 +161,22 @@ suspend fun Repo.sync() =
             val (base, token) = credentials()
             val device = prefs.getString("device", null)!!
             var cursor = store.meta("cursor")
-            if (store.pending().isNotEmpty()) {
-                val state = api(base + "sync/state", token).jsonObject
-                require(state.text("tagVersion") == "1")
+            val state = api(base + "sync/state", token).jsonObject
+            store.set(Meta("roles", state["roles"]?.toString() ?: "{}"))
+            var queue = store.pending()
+            if (queue.isNotEmpty()) {
+                if (state["tagVersion"]?.jsonPrimitive?.content != "1" ||
+                    (queue.any { it.operation == "advance" } &&
+                        state["advanceVersion"]?.jsonPrimitive?.content != "1"))
+                    throw UpgradeRequired()
                 if (cursor != null && state.text("epoch") != cursor.substringBefore(".")) {
-                    db.withTransaction { store.pending().forEach { store.reject(it.seq, "epoch") } }
+                    db.withTransaction { queue.forEach { store.reject(it.seq, "epoch") } }
+                    queue = emptyList()
                     cursor = null
                 }
             }
             val versions = mutableMapOf<String, Long>()
-            for (p in store.pending()) {
+            for (p in queue) {
                 val body = json.parseToJsonElement(p.body).jsonObject
                 val m = buildJsonObject {
                     body.forEach { (k, v) -> put(k, v) }
@@ -200,7 +207,7 @@ suspend fun Repo.sync() =
                         store.ack(p.seq)
                         val version = versions.getValue(p.entityId)
                         store.get(p.entityId)?.let { store.put(it.copy(version = version)) }
-                        for (later in store.pending().filter { it.entityId == p.entityId }) {
+                        for (later in store.pendingFor(p.entityId)) {
                             val draft = json.parseToJsonElement(later.body).jsonObject
                             if (!draft.containsKey("mutationId"))
                                 store.replaceBody(
@@ -278,6 +285,7 @@ suspend fun Repo.sync() =
                     store.set(Meta("cursor", cursor!!))
                 }
             } while (page.getValue("more").jsonPrimitive.boolean)
+            advance()
             store.set(Meta("lastSync", java.time.Instant.now().toString()))
             Alarm.schedule(context, this@sync)
             if (Alarm.active(context) == workspace) refreshWidgets(context)
@@ -403,6 +411,8 @@ fun Connection(
                                                 repo.sync()
                                                 last = repo.store.meta("lastSync").orEmpty()
                                                 R.string.synced
+                                            } catch (_: UpgradeRequired) {
+                                                R.string.upgrade
                                             } catch (_: Exception) {
                                                 R.string.failed
                                             }
@@ -482,6 +492,16 @@ fun Connection(
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Transfer(repo) { message = it }
+                if (!localMode) {
+                    val lists by remember(repo) { repo.store.lists() }.collectAsState(emptyList())
+                    Text(stringResource(R.string.spaces), style = MaterialTheme.typography.titleMedium)
+                    lists.filter { it.version > 0 }.forEach { list ->
+                        key(list.id) {
+                            Text(if (list.inbox) stringResource(R.string.inbox) else list.title)
+                            Members(repo, list.id, close)
+                        }
+                    }
+                }
                 val rejected by remember { repo.store.rejected() }.collectAsState(emptyList())
                 if (rejected.isNotEmpty()) Text(stringResource(R.string.conflicts))
                 rejected.forEach { op ->

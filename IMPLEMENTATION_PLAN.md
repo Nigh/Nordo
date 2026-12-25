@@ -2177,3 +2177,15 @@ docs/
 - make test、make build、make test-integration 通过。Playwright 默认 Chromium 1260 未安装，设置 CHROME 为本机缓存 Chromium 1248，BROWSER=chromium。实测多种宽度、标签创建和移除、子任务、状态、月度规则、中英文、离线恢复、权限撤销、Compose 持久化、Android 仪器测试与跨设备同步。
 - 2026-12-24 沿用原 Compose 配置更新，升级前备份数据库并保留旧镜像。新镜像配置摘要前缀 dc3ea5e7480f，容器 healthy，数据库 check 和公网 readyz 通过，公网与本机 Web 资源哈希一致。
 - 23049RAD8C 覆盖安装因签名不匹配失败，按授权卸载并重装 debug APK，设备 APK 与本地 SHA-256 一致，MainActivity 冷启动成功。未登录账号验证真机同步。
+
+### 2026-12-25 标签导航与重复任务历史
+
+- Web 和 Android 移除空间分类，保留原数据与授权边界。Android 以菜单为首页，列表返回菜单，小组件切换标签。
+- 重复任务按个人提醒的本地日期进入我的一天。已完成和已逾期分别按系列展开，可单独补完成。按计划重复通过 advance 补齐到今天，按完成日期重复仍等待完成。同步前先升级服务端。
+- 服务端同步、重复、导入、升级和恢复相关测试通过。Web 22 项单测、Svelte 检查、ESLint、Chromium 离线回传通过。Android RuleTest、ContractTest 和模拟器 Offline、History、Advance、LoginDialog、Native、Connected 通过。web/tests/cross.mjs 跨端收敛通过。
+
+### 单手菜单、分区排序与重复历史
+
+- 主任务顺序按本机账号和视图保存，已完成按完成瞬间倒序。Web 支持抓手和键盘；Android 长按任务或步骤抓手，取消多选。重复历史按系列展开，子行显示计划日和完成日。
+- Android 一级菜单固定两排常用入口，更多视图使用底部弹层；横屏和大字体下入口随标签滚动。模拟器已检查横竖屏、大小屏、深浅主题和 1.5 倍字体。Web 已检查 360、768、1440px、长标题、中英文与深浅主题。
+- Web check、lint、data.test.ts 29 项、make build-server、Chromium 离线端到端通过。Android RuleTest、ContractTest、调试包及测试包构建通过。scripts/device-test 七组用例与 cross.mjs 通过，双向同步后各端顺序独立，排序未改变服务端任务版本与 sortKey。

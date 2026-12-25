@@ -99,7 +99,6 @@ nav {
 .task,
 header,
 .quick,
-.actions,
 .action,
 aside label {
   display: flex;
@@ -183,20 +182,34 @@ hr {
 .late {
   color: var(--color-error);
 }
-.grip {
-  position: relative;
+.tag-row {
+  display: flex;
+  align-items: center;
+}
+.tag-row button:not(.grip) {
+  min-width: 0;
+}
+button.grip {
+  flex: 0 0 44px;
+  width: 44px;
+  min-height: 44px;
+  justify-content: center;
+  padding: 0;
+  touch-action: none;
   cursor: grab;
-  opacity: 0.45;
+  color: var(--accent);
+  outline-offset: -2px;
 }
-.grip input {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
+[data-row]:has(> .held) {
+  background: var(--tint);
+  box-shadow: 0 3px 8px var(--line);
+  opacity: 0.65;
 }
-.grip:hover input,
-.grip input:focus,
-.grip input:checked {
-  opacity: 1;
+[data-row]:has(> .before) {
+  box-shadow: inset 0 2px var(--accent);
+}
+[data-row]:has(> .after) {
+  box-shadow: inset 0 -2px var(--accent);
 }
 .empty {
   display: grid;
@@ -222,8 +235,7 @@ aside {
   overflow: auto;
   background: var(--color-base-100);
 }
-aside label,
-.actions {
+aside label {
   justify-content: space-between;
 }
 aside label {
@@ -285,9 +297,6 @@ aside > * {
   }
   h1 {
     font-size: 1.4rem;
-  }
-  .grip {
-    display: none;
   }
   .task {
     gap: 10px;
@@ -644,6 +653,7 @@ nav h3 {
 
 .step {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
@@ -675,11 +685,59 @@ aside select {
   .shell aside {
     width: 100vw;
   }
-  .step {
-    flex-wrap: wrap;
-  }
 }
 
+.history > summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  min-height: 56px;
+  gap: 12px;
+  padding: 12px 10px;
+  cursor: pointer;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--line);
+}
+.history > summary::-webkit-details-marker {
+  display: none;
+}
+.history > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.history[open] > summary svg {
+  transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .history > summary svg {
+    transition: transform 150ms;
+  }
+}
+.history > .child {
+  margin: 0;
+  margin-inline-start: 24px;
+  padding: 6px 0;
+  padding-inline-start: 12px;
+  gap: 4px;
+  background: var(--color-base-200);
+}
+.history > .child label {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  min-height: 44px;
+}
+.history > .child .name {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  min-height: 44px;
+  font-variant-numeric: tabular-nums;
+}
+.history > .child small {
+  opacity: 1;
+}
 .task:empty {
   display: none;
 }

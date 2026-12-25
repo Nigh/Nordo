@@ -5,9 +5,8 @@
     <string name="all_tasks">All Tasks</string>
     <string name="completed">Completed</string>
     <string name="overdue">Overdue</string>
-    <string name="inbox">Personal space</string>
+    <string name="inbox">Inbox</string>
     <string name="add">Add a task</string>
-    <string name="new_list">New space</string>
     <string name="search">Search tasks</string>
     <string name="notes">Notes</string>
     <string name="save">Save</string>
@@ -77,15 +76,19 @@
     <string name="sort_up">Move up</string>
     <string name="sort_down">Move down</string>
     <string name="dynamic">Dynamic colors</string>
-    <string name="select_items">Select</string>
+    <string name="more_views">More views</string>
+    <string name="reorder">Reorder</string>
+    <string name="moving">Choose a destination</string>
+    <string name="expanded_state">Expanded</string>
+    <string name="collapsed_state">Collapsed</string>
     <string name="rename">Name</string>
     <string name="icon">Icon</string>
     <string name="color">Color</string>
     <string name="keep_local">Keep as local workspace</string>
     <string name="invite">Invite</string>
     <string name="members">Members</string>
-    <string name="leave">Leave space</string>
-    <string name="choose">Choose a space</string>
+    <string name="leave">Leave sharing</string>
+    <string name="choose">Choose destination</string>
     <string name="last_sync">Last sync</string>
     <string name="device">Device</string>
     <string name="revoke">Revoke</string>
@@ -99,7 +102,6 @@
     <string name="more">Show more</string>
     <string name="pending">Pending changes</string>
     <string name="owner">Owner</string>
-    <string name="confirm_delete">Delete this space and its tasks?</string>
     <string name="enable">Enable</string>
     <string name="disable">Disable</string>
     <string name="offline_logout">Sign out locally? The server session will be revoked when this app reconnects.</string>
@@ -120,7 +122,10 @@
     <string name="new_tag">New tag</string>
     <string name="tag_search">Find or create a tag</string>
     <string name="tag_delete">Remove this tag from tasks and subtasks? Tasks will be kept.</string>
-    <string name="spaces">Spaces</string>
+    <string name="spaces">Shared access</string>
+    <string name="history">Occurrence history</string>
+    <string name="completed_on">Completed on</string>
+    <string name="scheduled_for">Scheduled for</string>
     <string name="not_todo">Not to Do</string>
     <string name="doing">Doing</string>
     <string name="todo">To Do</string>
@@ -140,7 +145,7 @@
     <string name="forever">No end date</string>
     <string name="past_reminder">Restore without the expired reminder?</string>
     <string name="estimate">Assuming on-time completion</string>
-    <string name="upgrade">Update the server to sync tags.</string>
+    <string name="upgrade">Update the server to sync.</string>
     <string name="year_label">Year</string>
     <string name="end_set">Set an end</string>
 </resources>

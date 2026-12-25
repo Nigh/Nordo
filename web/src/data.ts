@@ -173,9 +173,22 @@ export function firstDate(date: string, r: Rule) {
   return d.toString();
 }
 export const today = () => Temporal.Now.plainDateISO().toString();
-export function overdue(t: Item) {
+export function inMyDay(t: Item, pref: Item | undefined, day: string) {
+  if (t.notToDo || t.deletedAt || !pref || pref.deletedAt) return false;
+  if (!t.recurrence)
+    return pref.myDayDate === day || (!!pref.doing && !t.completed);
+  return (
+    !t.completed &&
+    !!pref.reminder &&
+    Temporal.Instant.from(pref.reminder)
+      .toZonedDateTimeISO(Temporal.Now.timeZoneId())
+      .toPlainDate()
+      .toString() === day
+  );
+}
+export function overdue(t: Item, day?: string) {
   if (!t.dueDate || t.completed) return false;
-  if (!t.dueTime) return t.dueDate < today();
+  if (!t.dueTime) return t.dueDate < (day || today());
   return (
     Temporal.PlainDate.from(t.dueDate).toZonedDateTime({
       timeZone: t.timeZone || "UTC",
@@ -202,6 +215,45 @@ export async function api<T>(
   if (!res.ok) throw Error(String(res.status));
   return res.json();
 }
+export function orderedIds(base: readonly string[], saved: readonly string[]): string[] {
+  const rest = new Set(base);
+  return saved.filter((id) => rest.delete(id)).concat([...rest]);
+}
+
+export function readOrder(value?: string): string[] {
+  if (!value) return [];
+  try {
+    const ids = JSON.parse(value);
+    if (Array.isArray(ids) && ids.every((id) => typeof id === "string")) return ids;
+  } catch {
+    // Malformed local preference: use the view's default order.
+  }
+  return [];
+}
+
+export function replaceSlots(saved: string[], segment: string[], moved: string[]) {
+  const slots = new Set(segment);
+  let index = 0;
+  return Array.from(new Set([...saved, ...segment]), (id) =>
+    slots.has(id) ? moved[index++] : id,
+  );
+}
+
+export function completionInstant(t: Pick<Item, "completedAt">) {
+  if (!t.completedAt) return;
+  try {
+    return Temporal.Instant.from(t.completedAt);
+  } catch {
+    return;
+  }
+}
+
+export function completedOrder(a: Pick<Item, "id" | "completedAt">, b: typeof a) {
+  const left = completionInstant(a), right = completionInstant(b);
+  return (left && right ? Temporal.Instant.compare(right, left) : Number(!!right) - Number(!!left))
+    || a.id.localeCompare(b.id);
+}
+
 export class Local extends Dexie {
   items!: Table<Item, string>;
   pending!: Table<Op, number>;
@@ -284,63 +336,108 @@ export class Local extends Dexie {
         }
         t.completedAt = t.completed ? new Date().toISOString() : null;
         patch = { completedAt: t.completedAt };
-        if (t.completed && t.recurrence && t.dueDate) {
-          const dueDate = next(t.dueDate, t.recurrence);
-          const recurrenceId = t.recurrenceId || t.id,
-            sequence = String(Number(t.sequence || 0) + 1);
-          const child = v5(sequence, recurrenceId);
-          if (dueDate && !(await this.items.get(child))) {
-            const pref = await this.items.get(v5(this.user.ID, id));
-            if (pref?.reminder) {
-              const zone = t.recurrence.timeZone || "UTC";
-              const days = Temporal.PlainDate.from(t.dueDate).until(
-                dueDate,
-              ).days;
-              const local = Temporal.Instant.from(pref.reminder)
-                .toZonedDateTimeISO(zone)
-                .toPlainDateTime();
-              await this.items.add({
-                id: v5(this.user.ID, child),
-                taskId: child,
-                listId: t.listId,
-                title: "personal",
-                entityType: "personal",
-                version: 0,
-                reminder: local
-                  .add({ days })
-                  .toZonedDateTime(zone)
-                  .toInstant()
-                  .toString(),
-              });
-            }
-            await this.items.add({
-              ...t,
-              id: child,
-              version: 0,
-              dueDate,
-              recurrenceId,
-              sequence,
-              completed: false,
-              completedAt: null,
-              steps: t.steps?.map((s, i) => ({
-                ...s,
-                id: v5(String(i), child),
-                completed: false,
-              })),
-            });
-          }
-        }
+        if (t.completed) await this.spawn(t);
       }
       await this.items.put(t);
-      await this.pending.add({
-        entityType: t.entityType,
-        entityId: id,
-        baseVersion: baseVersion ?? t.version,
-        deviceId: this.user.Device,
-        operation,
-        patch,
-        mutationId: crypto.randomUUID(),
+      await this.enqueue(t, operation, patch, baseVersion);
+    });
+  }
+  private enqueue(
+    t: Item,
+    operation: string,
+    patch: Partial<Item>,
+    baseVersion = t.version,
+  ) {
+    return this.pending.add({
+      entityType: t.entityType,
+      entityId: t.id,
+      baseVersion,
+      deviceId: this.user.Device,
+      operation,
+      patch,
+      mutationId: crypto.randomUUID(),
+    });
+  }
+  private async spawn(
+    t: Item,
+    through?: string,
+    occupied?: Set<string>,
+  ) {
+    if (!t.recurrence || !t.dueDate) return;
+    const recurrenceId = t.recurrenceId || t.id;
+    const sequence = String(Number(t.sequence || 0) + 1);
+    const occurrenceKey = recurrenceId + "/" + sequence;
+    if (occupied?.has(occurrenceKey)) return;
+    const dueDate = next(t.dueDate, t.recurrence);
+    if (!dueDate || (through && dueDate > through)) return;
+    const id = v5(sequence, recurrenceId);
+    // Imported occurrences can have non-derived IDs. Tombstones count too.
+    if (await this.items.get(id)) return;
+    if (!occupied && await this.items.filter(
+      (x) => x.recurrenceId === recurrenceId && x.sequence === sequence,
+    ).first()) return;
+    const pref = await this.items.get(v5(this.user.ID, t.id));
+    if (pref?.reminder && !pref.deletedAt) {
+      const zone = t.recurrence.timeZone || "UTC";
+      const days = Temporal.PlainDate.from(t.dueDate).until(dueDate).days;
+      const local = Temporal.Instant.from(pref.reminder)
+        .toZonedDateTimeISO(zone).toPlainDateTime();
+      await this.items.add({
+        id: v5(this.user.ID, id), taskId: id, listId: t.listId,
+        title: "personal", entityType: "personal", version: 0,
+        reminder: local.add({ days }).toZonedDateTime(zone).toInstant().toString(),
       });
+    }
+    const child = {
+      ...t, id, version: 0, dueDate, recurrenceId, sequence, occurrenceKey,
+      completed: false, completedAt: null,
+      steps: t.steps?.map((s, i) => ({
+        ...s, id: v5(String(i), id), completed: false,
+      })),
+    };
+    await this.items.add(child);
+    occupied?.add(occurrenceKey);
+    return child;
+  }
+  async advance(now = Temporal.Now.instant()) {
+    return this.transaction("rw", this.items, this.pending, this.meta, async () => {
+      const roles = JSON.parse((await this.meta.get("roles"))?.value || "{}");
+      const writable = new Set<string>();
+      for (const list of await this.items.where("entityType").equals("list").toArray()) {
+        if (!list.deletedAt && (list.id === this.user.Inbox ||
+          roles[list.id] === "owner" || roles[list.id] === "editor"))
+          writable.add(list.id);
+      }
+      const occupied = new Set<string>();
+      const tasks: Item[] = [];
+      // A later occurrence can lose its schedule without losing its identity.
+      for (const t of await this.items.where("entityType").equals("task").toArray()) {
+        if (t.recurrenceId)
+          occupied.add(t.recurrenceId + "/" + (t.sequence || "0"));
+        if (
+          t.dueDate && t.recurrence && t.recurrence.basis !== "completed" &&
+          !t.completed && !t.deletedAt && !t.notToDo && writable.has(t.listId)
+        )
+          tasks.push(t);
+      }
+      const dates = new Map<string, string>();
+      let changed = false;
+      for (let parent of tasks) {
+        const zone = parent.recurrence!.timeZone || "UTC";
+        let through = dates.get(zone);
+        if (!through) {
+          through = now.toZonedDateTimeISO(zone).toPlainDate().toString();
+          dates.set(zone, through);
+        }
+        while (parent.dueDate! < through) {
+          const child = await this.spawn(parent, through, occupied);
+          if (!child) break;
+          await this.enqueue(parent, "advance", {});
+          changed = true;
+          parent = child;
+        }
+      }
+      return changed;
     });
   }
   async personal(t: Item, patch: Partial<Item>) {
@@ -359,13 +456,20 @@ export class Local extends Dexie {
     const send = async () => {
       const user = this.user.ID;
       let cursor = (await this.meta.get("cursor"))?.value;
-      if (await this.pending.count()) {
-        const session = await api<{
-          epoch: string;
-          generation: number;
-          tagVersion: number;
-        }>("sync/state", undefined, user);
-        if (session.tagVersion !== 1) throw Error("upgrade");
+      const session = await api<{
+        epoch: string;
+        tagVersion: number;
+        advanceVersion?: number;
+        roles?: Record<string, string>;
+      }>("sync/state", undefined, user);
+      const roles = JSON.stringify(session.roles || {});
+      if ((await this.meta.get("roles"))?.value !== roles)
+        await this.meta.put({ key: "roles", value: roles });
+      const queue = await this.pending.toArray();
+      if (queue.length) {
+        if (session.tagVersion !== 1 ||
+          (session.advanceVersion !== 1 && queue.some((op) => op.operation === "advance")))
+          throw Error("upgrade");
         if (cursor && cursor.split(".")[0] !== session.epoch) {
           await this.transaction(
             "rw",
@@ -379,7 +483,7 @@ export class Local extends Dexie {
           cursor = undefined;
         }
       }
-      for (const op of await this.pending.toArray()) {
+      for (const op of queue) {
         const queued = await this.pending.get(op.seq!);
         if (!queued) continue;
         const { seq, ...payload } = queued;
@@ -479,7 +583,17 @@ export class Local extends Dexie {
         if (!page.more) break;
       }
     };
-    if (navigator.locks) await navigator.locks.request(this.name, send);
-    else await send();
+    const run = async () => {
+      try {
+        await send();
+      } catch (e) {
+        if (e instanceof TypeError || (e instanceof Error && /^(429|5..)$/.test(e.message)))
+          await this.advance();
+        throw e;
+      }
+      if (await this.advance()) await send();
+    };
+    if (navigator.locks) await navigator.locks.request(this.name, run);
+    else await run();
   }
 }
