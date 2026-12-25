@@ -110,6 +110,14 @@ class ContractTest {
         Assert.assertEquals(first.id, active.series)
         Assert.assertFalse(active.steps.single().completed)
         Assert.assertFalse(active.copy(completed = true).inMyDay(date("today"), java.time.ZoneOffset.UTC))
+        Assert.assertTrue(
+            active.copy(completed = true, completedAt = now.toString())
+                .inMyDay(date("today"), java.time.ZoneOffset.UTC)
+        )
+        Assert.assertFalse(
+            active.copy(completed = true, completedAt = now.minusSeconds(86400).toString())
+                .inMyDay(date("today"), java.time.ZoneOffset.UTC)
+        )
         Assert.assertFalse(active.copy(notToDo = true).inMyDay(date("today"), java.time.ZoneOffset.UTC))
         Assert.assertFalse(active.inMyDay(date("today"), java.time.ZoneId.of("America/New_York")))
         Assert.assertTrue(first.copy(recurrence = null).inMyDay(date("today")))

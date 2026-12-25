@@ -173,17 +173,27 @@ export function firstDate(date: string, r: Rule) {
   return d.toString();
 }
 export const today = () => Temporal.Now.plainDateISO().toString();
+export function completedOnDay(t: Pick<Item, "completedAt">, day: string) {
+  const instant = completionInstant(t);
+  return (
+    !!instant &&
+    instant
+      .toZonedDateTimeISO(Temporal.Now.timeZoneId())
+      .toPlainDate()
+      .toString() === day
+  );
+}
 export function inMyDay(t: Item, pref: Item | undefined, day: string) {
   if (t.notToDo || t.deletedAt || !pref || pref.deletedAt) return false;
   if (!t.recurrence)
     return pref.myDayDate === day || (!!pref.doing && !t.completed);
   return (
-    !t.completed &&
     !!pref.reminder &&
     Temporal.Instant.from(pref.reminder)
       .toZonedDateTimeISO(Temporal.Now.timeZoneId())
       .toPlainDate()
-      .toString() === day
+      .toString() === day &&
+    (!t.completed || completedOnDay(t, day))
   );
 }
 export function overdue(t: Item, day?: string) {
@@ -331,8 +341,17 @@ export class Local extends Dexie {
         t.completed = operation === "complete";
         if (t.completed) {
           const pid = v5(this.user.ID, id);
-          if ((await this.items.get(pid))?.doing)
-            await this.items.update(pid, { doing: false });
+          const pref = await this.items.get(pid);
+          if (pref?.doing) {
+            const currentDay = today();
+            const keepInDay = !t.recurrence && pref.myDayDate !== currentDay;
+            const prefPatch = keepInDay
+              ? { doing: false, myDayDate: currentDay }
+              : { doing: false };
+            await this.items.update(pid, prefPatch);
+            if (keepInDay)
+              await this.enqueue({ ...pref, ...prefPatch }, "patch", { myDayDate: currentDay });
+          }
         }
         t.completedAt = t.completed ? new Date().toISOString() : null;
         patch = { completedAt: t.completedAt };

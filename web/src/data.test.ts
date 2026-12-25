@@ -217,7 +217,7 @@ test("advance respects access, status, rule end and imported occurrences", async
   expect(await db.items.count()).toBe(8);
   await db.delete();
 });
-test("only today's personal reminder puts an active repeat in My Day", () => {
+test("only today's personal reminder puts an active or same-day completed repeat in My Day", () => {
   const day = "2026-12-24";
   const t: Item = {
     id: "a", listId: "b", title: "Daily", entityType: "task", version: 0,
@@ -226,9 +226,13 @@ test("only today's personal reminder puts an active repeat in My Day", () => {
   const pref = { ...t, myDayDate: day, doing: true };
   expect(inMyDay(t, pref, day)).toBe(false);
   const reminder = new Date(2026, 11, 24, 0, 1).toISOString();
+  const completedToday = new Date(2026, 11, 24, 9, 0).toISOString();
+  const completedYesterday = new Date(2026, 11, 23, 23, 59).toISOString();
   expect(inMyDay(t, { ...pref, reminder }, day)).toBe(true);
   expect(inMyDay(t, { ...pref, reminder }, "2026-12-25")).toBe(false);
   expect(inMyDay({ ...t, completed: true }, { ...pref, reminder }, day)).toBe(false);
+  expect(inMyDay({ ...t, completed: true, completedAt: completedToday }, { ...pref, reminder }, day)).toBe(true);
+  expect(inMyDay({ ...t, completed: true, completedAt: completedYesterday }, { ...pref, reminder }, day)).toBe(false);
   expect(inMyDay({ ...t, notToDo: true }, { ...pref, reminder }, day)).toBe(false);
   expect(inMyDay({ ...t, recurrence: null }, pref, "2026-12-25")).toBe(true);
 });

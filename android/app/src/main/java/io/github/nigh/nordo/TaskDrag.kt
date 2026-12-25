@@ -1,13 +1,15 @@
 package io.github.nigh.nordo
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -29,11 +31,15 @@ internal class TaskDrag {
     var source by mutableStateOf<String?>(null)
     var drop by mutableStateOf<TaskDrop?>(null)
     private var preview by mutableStateOf<TaskDrop?>(null)
+    private var dragOffsetY by mutableFloatStateOf(0f)
+    private var draggedHeight by mutableFloatStateOf(0f)
     private var initial: List<Item> = emptyList()
     private var initialLimit = 0
 
-    private fun start(id: String, page: Pair<Int, List<Item>>) {
+    private fun start(id: String, height: Float, page: Pair<Int, List<Item>>) {
         source = id
+        draggedHeight = height
+        dragOffsetY = 0f
         initial = page.second
         initialLimit = page.first
     }
@@ -45,8 +51,28 @@ internal class TaskDrag {
     fun cancel() {
         source = null
         preview = null
+        dragOffsetY = 0f
+        draggedHeight = 0f
         initial = emptyList()
         drop = null
+    }
+
+    private fun siblingShift(id: String, ids: List<String>): Float {
+        val fromId = source ?: return 0f
+        val target = preview ?: return 0f
+        if (id == fromId) return 0f
+        val from = ids.indexOf(fromId)
+        val toIdx = ids.indexOf(target.to)
+        val idx = ids.indexOf(id)
+        if (from < 0 || toIdx < 0 || idx < 0) return 0f
+        val slot = toIdx + if (target.after) 1 else 0
+        val destination = slot - if (slot > from) 1 else 0
+        val gap = draggedHeight + 12f
+        return when {
+            from < destination && idx in (from + 1)..destination -> -gap
+            from > destination && idx in destination until from -> gap
+            else -> 0f
+        }
     }
 
     @Composable
@@ -54,31 +80,47 @@ internal class TaskDrag {
         if (ids == null) return Modifier
         val up = stringResource(R.string.sort_up)
         val down = stringResource(R.string.sort_down)
-        val line = MaterialTheme.colorScheme.primary
         val index = ids.indexOf(id)
         fun move(by: Int): Boolean {
-            start(id, page)
+            start(id, 0f, page)
             drop = TaskDrop(id, ids[index + by], by > 0)
             source = null
             return true
         }
         val lifted = source == id
+        val scale by animateFloatAsState(
+            targetValue = if (lifted) 1.03f else 1f,
+            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
+            label = "dragScale",
+        )
+        val elevation by animateDpAsState(
+            targetValue = if (lifted) 14.dp else 0.dp,
+            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+            label = "dragElevation",
+        )
+        val alpha by animateFloatAsState(
+            targetValue = if (lifted) 0.95f else 1f,
+            animationSpec = spring(stiffness = Spring.StiffnessMedium),
+            label = "dragAlpha",
+        )
+        val targetShift = if (lifted || source !in ids) 0f else siblingShift(id, ids)
+        val animatedShift by animateFloatAsState(
+            targetValue = targetShift,
+            animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMedium),
+            label = "dragShift",
+        )
         return Modifier.semantics {
             customActions = buildList {
                 if (index > 0) add(CustomAccessibilityAction(up) { move(-1) })
                 if (index < ids.lastIndex) add(CustomAccessibilityAction(down) { move(1) })
             }
-        }.zIndex(if (lifted) 1f else 0f).graphicsLayer {
-            alpha = if (lifted) .65f else 1f
-            shadowElevation = if (lifted) 8.dp.toPx() else 0f
-            shape = RoundedCornerShape(7.dp)
-        }.drawWithContent {
-            drawContent()
-            val target = preview
-            if (target != null && target.to == id && id != target.from) {
-                val y = if (target.after) size.height - 1.dp.toPx() else 1.dp.toPx()
-                drawLine(line, Offset(0f, y), Offset(size.width, y), 2.dp.toPx())
-            }
+        }.zIndex(if (lifted) 10f else 0f).graphicsLayer {
+            this.alpha = alpha
+            scaleX = scale
+            scaleY = scale
+            shadowElevation = elevation.toPx()
+            shape = RoundedCornerShape(10.dp)
+            translationY = if (lifted) dragOffsetY else animatedShift
         }
     }
 
@@ -121,19 +163,23 @@ internal class TaskDrag {
                         val id = item?.key as? String
                         if (item != null && id != null && id in latest && pos.x in inset..(size.width - inset) &&
                             (!tagged || pos.x > 104.dp.toPx() || pos.y - item.offset < 27.dp.toPx())) {
-                            start(id, data)
+                            start(id, item.size.toFloat(), data)
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         }
                     },
-                    onDrag = { change, _ ->
+                    onDrag = { change, dragAmount ->
                         if (source != null) {
                             change.consume()
                             point = change.position
+                            dragOffsetY += dragAmount.y
                             if (update() != 0f && scrolling?.isActive != true) scrolling = launch {
                                 while (source != null) {
                                     withFrameNanos { }
                                     val dy = update()
-                                    if (dy == 0f || state.scrollBy(dy) == 0f) break
+                                    if (dy == 0f) break
+                                    val consumed = state.scrollBy(dy)
+                                    if (consumed == 0f) break
+                                    dragOffsetY += consumed
                                 }
                             }
                         }
@@ -145,6 +191,7 @@ internal class TaskDrag {
                         if (drop == null) cancel()
                         source = null
                         preview = null
+                        dragOffsetY = 0f
                     },
                 )
             }

@@ -5,7 +5,11 @@ import android.os.*
 import androidx.activity.*
 import androidx.activity.compose.*
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.CircleShape
@@ -18,7 +22,9 @@ import androidx.compose.ui.*
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
@@ -397,13 +403,67 @@ fun Home(
     } else {
         Box(Modifier.fillMaxSize()) {
             Landscape(accent(view, list), day)
+            val destinations = remember(tags) {
+                val smart = listOf(
+                    R.string.day,
+                    R.string.important,
+                    R.string.planned,
+                    R.string.all_tasks,
+                    R.string.overdue,
+                    R.string.completed,
+                    R.string.not_todo,
+                    R.string.untagged,
+                    R.string.suggestions,
+                ).map { null to it }
+                val tagDestinations = tags.sortedBy { it.group }.map { it.id to R.string.day }
+                smart + tagDestinations
+            }
+            val canSwipeList = !searching && edit == null && query.isBlank()
+            val swipeThreshold = with(LocalDensity.current) { 72.dp.toPx() }
+            val latestDestinations by rememberUpdatedState(destinations)
+            val latestSelected by rememberUpdatedState(selected)
+            val latestView by rememberUpdatedState(view)
+            fun switchList(delta: Int) {
+                val items = latestDestinations
+                if (items.size <= 1) return
+                val cur = if (latestSelected != null) {
+                    items.indexOfFirst { it.first == latestSelected }
+                } else {
+                    items.indexOfFirst { it.first == null && it.second == latestView }
+                }
+                val start = if (cur >= 0) cur else 0
+                val next = (start + delta + items.size) % items.size
+                val (nextTag, nextView) = items[next]
+                selected = nextTag
+                view = nextView
+                query = ""
+                searching = false
+            }
+            val swipeListModifier = if (canSwipeList) {
+                Modifier.pointerInput(Unit) {
+                    var total = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { total = 0f },
+                        onDragCancel = { total = 0f },
+                        onDragEnd = {
+                            if (total < -swipeThreshold) switchList(1)
+                            else if (total > swipeThreshold) switchList(-1)
+                            total = 0f
+                        },
+                        onHorizontalDrag = { _, dragAmount -> total += dragAmount },
+                    )
+                }
+            } else Modifier
             Scaffold(
                 containerColor = Color.Transparent,
                 contentColor = Color.White,
                 snackbarHost = { SnackbarHost(messages) },
             ) { padding ->
                 Column(Modifier.padding(padding).imePadding().padding(horizontal = 14.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.fillMaxWidth().then(swipeListModifier),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Spacer(Modifier.weight(1f))
                         if (day)
                             Tool("✧", R.string.suggestions) {
@@ -556,7 +616,12 @@ fun Home(
                     }
                     val onlyDone = selected == null && view == R.string.completed && query.isEmpty()
                     if (rows.isEmpty()) {
-                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                        Column(
+                            Modifier.weight(1f)
+                                .fillMaxWidth()
+                                .then(swipeListModifier)
+                                .verticalScroll(rememberScrollState())
+                        ) {
                             Box(
                                 Modifier.fillMaxWidth().padding(top = 64.dp),
                                 contentAlignment = Alignment.Center,
@@ -589,6 +654,7 @@ fun Home(
                     } else
                         LazyColumn(
                             Modifier.weight(1f).fillMaxWidth().testTag("tasks")
+                                .then(if (drag.source == null) swipeListModifier else Modifier)
                                 .then(drag.gestures(taskList, sections, page, selected != null)),
                             state = taskList,
                             userScrollEnabled = drag.source == null,
@@ -596,13 +662,21 @@ fun Home(
                         ) {
                             fun cards(items: List<Item>) {
                                 items(items, key = { it.id }) { t ->
+                                    val itemAnim = Modifier.animateItem(
+                                        fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                        placementSpec = spring(
+                                            dampingRatio = Spring.DampingRatioLowBouncy,
+                                            stiffness = Spring.StiffnessMediumLow,
+                                        ),
+                                        fadeOutSpec = tween(220),
+                                    )
                                     TaskCard(
                                         t,
                                         tags,
                                         list?.takeIf { it.entityType == "tag" }?.id,
                                         today,
                                         { edit = t },
-                                        drag.row(t.id, sections.segments[t.id], page),
+                                        itemAnim.then(drag.row(t.id, sections.segments[t.id], page)),
                                         drag.source != null,
                                     ) { updated, op ->
                                         write(updated, op, t)
