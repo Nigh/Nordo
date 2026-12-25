@@ -47,8 +47,8 @@
     const list = lists.find((l) => l.id === id);
     return list?.inbox
       ? zh
-        ? "个人空间"
-        : "Personal space"
+        ? "收件箱"
+        : "Inbox"
       : (list?.title ?? id);
   }
   async function run(path = "", body?: unknown, method?: string) {
@@ -96,8 +96,8 @@
         {zh ? "发送 · 任务通知" : "Send · Task events"}
       </option>
     </select>
-    <select aria-label={zh ? "空间" : "Space"} bind:value={listId}>
-      <option value="">{zh ? "选择空间" : "Choose space"}</option>
+    <select aria-label={zh ? "保存位置" : "Destination"} bind:value={listId}>
+      <option value="">{zh ? "选择保存位置" : "Choose destination"}</option>
       {#each lists as list (list.id)}<option value={list.id}>
           {name(list.id)}
         </option>{/each}

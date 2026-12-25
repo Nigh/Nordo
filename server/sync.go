@@ -269,6 +269,12 @@ func (a *App) mutate(u account, m Mutation) (result M) {
 			b["deletedAt"] = time.Now().UTC().Format(time.RFC3339Nano)
 			dirty = true
 		}
+	case "advance":
+		require(m.EntityType == "task" && len(m.Patch) == 0 && b["recurrence"] != nil, 422, "recurrence")
+		require(b["notToDo"] != true, 409, "status")
+		if b["completed"] != true {
+			advance(tx, b, time.Now().UTC())
+		}
 	case "complete", "reopen":
 		require(m.EntityType == "task", 422, "kind")
 		require(b["notToDo"] != true, 409, "status")

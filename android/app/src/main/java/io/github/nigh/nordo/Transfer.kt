@@ -126,6 +126,7 @@ suspend fun Repo.importLocal(items: List<Item>, source: String? = null) {
             }
         }
     }
+    advance()
     Alarm.schedule(context, this)
     if (Alarm.active(context) == workspace) refreshWidgets(context)
 }

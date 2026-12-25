@@ -2,6 +2,8 @@ package io.github.nigh.nordo
 
 import android.content.Context
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -12,6 +14,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.res.stringResource
@@ -123,11 +126,10 @@ fun TaskCard(
     t: Item,
     tags: List<Item>,
     tagId: String?,
-    selecting: Boolean,
-    checked: Boolean,
     today: String,
     open: () -> Unit,
-    choose: () -> Unit,
+    modifier: Modifier,
+    dragging: Boolean,
     write: (Item, String) -> Unit,
 ) {
     val swipe =
@@ -143,9 +145,9 @@ fun TaskCard(
         )
     SwipeToDismissBox(
         state = swipe,
-        enableDismissFromEndToStart = !selecting,
-        enableDismissFromStartToEnd = !selecting,
-        modifier = Modifier.clip(RoundedCornerShape(7.dp)),
+        enableDismissFromEndToStart = !dragging,
+        enableDismissFromStartToEnd = !dragging && t.recurrence == null,
+        modifier = modifier.clip(RoundedCornerShape(7.dp)),
         backgroundContent = {
             val remove = swipe.dismissDirection == SwipeToDismissBoxValue.EndToStart
             Box(
@@ -161,19 +163,14 @@ fun TaskCard(
             }
         },
     ) {
-        Surface(
-            color =
-                if (checked) MaterialTheme.colorScheme.secondaryContainer
-                else MaterialTheme.colorScheme.surface
-        ) {
+        Surface {
             Row(
                 Modifier.fillMaxWidth()
-                    .combinedClickable(onClick = open, onLongClick = choose)
+                    .clickable(enabled = !dragging, onClick = open)
                     .padding(horizontal = 4.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (tagId != null && tagId !in t.tagIds) Spacer(Modifier.width(16.dp))
-                else if (selecting) Checkbox(checked, { choose() })
                 else {
                     val fill by
                         animateColorAsState(
@@ -260,12 +257,19 @@ fun TaskCard(
                         listOfNotNull(
                                 if (t.notToDo) stringResource(R.string.not_todo)
                                 else if (t.doing) stringResource(R.string.doing)
-                                else if (t.myDayDate == today) "☀ " + stringResource(R.string.day)
+                                else if (t.inMyDay(today)) "☀ " + stringResource(R.string.day)
                                 else null,
                                 if (t.steps.isNotEmpty())
                                     "✓ ${t.steps.count{it.completed}}/${t.steps.size}"
                                 else null,
-                                t.dueDate?.let { it + " " + (t.dueTime ?: "") },
+                                t.dueDate?.let {
+                                    (if (t.recurrence != null) stringResource(R.string.scheduled_for) + " " else "") +
+                                        it + " " + (t.dueTime ?: "")
+                                },
+                                t.completionInstant?.let {
+                                    stringResource(R.string.completed_on) + " " +
+                                        it.atZone(ZoneId.systemDefault()).toLocalDate()
+                                },
                                 if (t.reminder != null) "◷ " + stringResource(R.string.reminder)
                                 else null,
                                 if (t.recurrence != null) "↻" else null,
@@ -296,6 +300,63 @@ fun TaskCard(
                             else MaterialTheme.colorScheme.outline,
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun HistoryHeader(title: String, count: Int, expanded: Boolean, toggle: () -> Unit) {
+    val description = stringResource(if (expanded) R.string.expanded_state else R.string.collapsed_state)
+    val angle by animateFloatAsState(if (expanded) 180f else 0f, tween(150), label = "history")
+    Surface(
+        onClick = toggle,
+        modifier = Modifier.semantics { stateDescription = description },
+        shape = RoundedCornerShape(10.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.history) + " · $count", style = MaterialTheme.typography.labelLarge)
+            Icon(Icons.Default.KeyboardArrowDown, null, Modifier.rotate(angle))
+        }
+    }
+}
+
+@Composable
+internal fun HistoryEntry(t: Item, open: () -> Unit, toggle: (String) -> Unit) {
+    val date = t.dueDate ?: stringResource(R.string.unscheduled)
+    val scheduled = stringResource(R.string.scheduled_for) + " " + date
+    val done = stringResource(R.string.done) + " " + t.title + " " + date
+    Row(
+        Modifier.padding(start = 24.dp).fillMaxWidth().height(IntrinsicSize.Min)
+            .background(MaterialTheme.colorScheme.surfaceContainerLow),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Spacer(Modifier.width(2.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outline))
+        Spacer(Modifier.width(12.dp))
+        Checkbox(
+            checked = t.completed,
+            onCheckedChange = { toggle(if (it) "complete" else "reopen") },
+            modifier = Modifier.size(48.dp).semantics { contentDescription = done },
+            enabled = !t.notToDo,
+        )
+        Column(
+            Modifier.weight(1f).heightIn(min = 48.dp).clickable(onClick = open)
+                .semantics { contentDescription = t.title + " " + scheduled }
+                .padding(vertical = 8.dp, horizontal = 4.dp),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(scheduled, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+            t.completionInstant?.let {
+                Text(
+                    stringResource(R.string.completed_on) + " " + it.atZone(ZoneId.systemDefault()).toLocalDate(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }

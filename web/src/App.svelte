@@ -1,6 +1,7 @@
 <script lang="ts">
   import ActionDialog, { ask } from "./ActionDialog.svelte";
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
+  import { SvelteMap } from "svelte/reactivity";
   import { liveQuery } from "dexie";
   import { registerSW } from "virtual:pwa-register";
   import { Temporal } from "@js-temporal/polyfill";
@@ -28,10 +29,16 @@
   } from "@lucide/svelte";
   import {
     firstDate,
+    completedOrder,
+    completionInstant,
+    orderedIds,
+    readOrder,
+    replaceSlots,
     next,
     Local,
     api,
     today,
+    inMyDay,
     overdue,
     type User,
     type Item,
@@ -72,6 +79,7 @@
   let db = $state.raw<Local>(),
     user = $state.raw<User>(),
     items = $state.raw<Item[]>([]),
+    roles = $state.raw<Record<string, string>>({}),
     conflicts = $state.raw<Op[]>([]);
   let view = $state<string>("day"),
     query = $state(""),
@@ -93,7 +101,6 @@
     ready = $state(false),
     update = $state(false);
   let search = $state<HTMLInputElement>(),
-    drag = "",
     timer: number,
     events: EventSource | undefined;
   let alertTask = $state<Item>();
@@ -147,11 +154,22 @@
         (a, b) => (a.group || "").localeCompare(b.group || "") || order(a, b),
       ),
   );
-  const selectedTag = $derived(
-    query.trim() ? undefined : tags.find((t) => t.id === view),
-  );
-  const selected = $derived([...lists, ...tags].find((i) => i.id === view));
+  const selected = $derived(tags.find((i) => i.id === view));
+  const selectedTag = $derived(query.trim() ? undefined : selected);
   let collapsed = $state<Key[]>([]);
+  const orderKey = $derived("taskOrder/v1/" + (query.trim() ? "search"
+    : selectedTag ? "tag/" + view : "smart/" + view));
+  let saved = $state.raw<string[]>();
+  $effect(() => {
+    const local = db, key = orderKey;
+    saved = undefined;
+    if (!local || key === "taskOrder/v1/smart/completed") return;
+    const sub = liveQuery(() => local.meta.get(key)).subscribe({
+      next: (row) => (saved = readOrder(row?.value)),
+      error: show,
+    });
+    return () => sub.unsubscribe();
+  });
   const filtered = $derived.by(() => {
     const q = query.trim().toLowerCase();
     return tasks
@@ -172,7 +190,7 @@
         const mine = personal.get(t.id)?.myDayDate;
         switch (view) {
           case "day":
-            return mine === day || (personal.get(t.id)?.doing && !t.completed);
+            return inMyDay(t, personal.get(t.id), day);
           case "important":
             return t.important && !t.completed;
           case "planned":
@@ -182,7 +200,7 @@
           case "completed":
             return t.completed;
           case "overdue":
-            return overdue(t);
+            return overdue(t, day);
           case "suggestions":
             return (
               !t.completed &&
@@ -196,11 +214,13 @@
                     Temporal.PlainDate.from(day).add({ days: 7 }).toString()))
             );
           default:
-            return t.listId === view;
+            return false;
         }
       })
       .sort(
         (a, b) =>
+          Number(!!a.completed) - Number(!!b.completed) ||
+          (a.completed ? completedOrder(a, b) : 0) ||
           (!q && view === "planned"
             ? Number(overdue(b)) - Number(overdue(a)) ||
               (a.dueDate || "9999-99-99").localeCompare(
@@ -213,11 +233,60 @@
               ? Number(!!personal.get(b.id)?.doing && !b.completed) -
                 Number(!!personal.get(a.id)?.doing && !a.completed)
               : 0) ||
-          Number(!!a.completed) - Number(!!b.completed) ||
           order(a, b),
       );
   });
-  const groups = $derived(filtered.map(section));
+  const history = $derived.by(() => {
+    const series = new SvelteMap<string, Item[]>();
+    if (!query.trim() && (view === "completed" || view === "overdue")) {
+      for (const t of filtered) {
+        if (!t.recurrence && !t.recurrenceId) continue;
+        const id = t.recurrenceId || t.id;
+        const entries = series.get(id);
+        if (entries) entries.push(t);
+        else series.set(id, [t]);
+      }
+      if (view === "overdue")
+        for (const entries of series.values())
+          entries.sort((a, b) => (b.dueDate || "").localeCompare(a.dueDate || ""));
+    }
+    return series;
+  });
+  const baseRows = $derived(history.size
+    ? filtered.filter((t) => {
+        const entries = history.get(t.recurrenceId || t.id);
+        return !entries || entries[0] === t;
+      })
+    : filtered);
+  const groups = $derived(baseRows.map(section));
+  const layout = $derived.by(() => {
+    const rows = baseRows.slice();
+    const segments = new SvelteMap<string, string[]>();
+    const rank = saved?.length
+      ? new SvelteMap(orderedIds(rows.map((t) => t.id), saved).map((id, i) => [id, i] as const))
+      : undefined;
+    function movable(t: Item) {
+      return !t.completed && !history.has(t.recurrenceId || t.id)
+        && (!selectedTag || t.tagIds?.includes(view));
+    }
+    for (let start = 0; start < rows.length;) {
+      let end = start + 1;
+      if (movable(rows[start]))
+        while (end < rows.length && groups[start] === groups[end] && movable(rows[end])) end++;
+      if (end > start + 1 && saved) {
+        const part = rows.slice(start, end);
+        if (rank) part.sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
+        const ids = part.map((t) => t.id);
+        part.forEach((t, i) => {
+          rows[start + i] = t;
+          segments.set(t.id, ids);
+        });
+      }
+      start = end;
+    }
+    return { rows, segments };
+  });
+  const rows = $derived(layout.rows);
   function order(a: Item, b: Item) {
     return (
       (a.sortKey || "").localeCompare(b.sortKey || "") ||
@@ -225,7 +294,7 @@
     );
   }
   function section(t: Item): Key | undefined {
-    if (query) return;
+    if (query.trim()) return;
     if (view === "day")
       return personal.get(t.id)?.doing && !t.completed
         ? "doing"
@@ -281,11 +350,6 @@
     void sync();
   }
   const rule = $derived(edit?.recurrence);
-  function moveStep(i: number, by: number) {
-    if (!edit?.steps) return;
-    const [step] = edit.steps.splice(i, 1);
-    edit.steps.splice(i + by, 0, step);
-  }
   function dates(t: Item, anchor: string): string[] {
     if (!t.recurrence || !anchor) return [];
     const r = t.recurrence;
@@ -384,8 +448,10 @@
         local.items.toArray(),
         local.conflicts.toArray(),
         local.pending.count(),
+        local.meta.get("roles"),
       ]),
-    ).subscribe(([a, b, n]) => {
+    ).subscribe(([a, b, n, access]) => {
+      roles = JSON.parse(access?.value || "{}");
       items = a;
       if (!(view in strings) && !a.some((t) => t.id === view && !t.deletedAt)) {
         view = "untagged";
@@ -528,7 +594,7 @@
         owner = user,
         active = view;
       const title = draft.trim();
-      const listId = selected?.listId || owner.Inbox;
+      const listId = selectedTag?.listId || owner.Inbox;
       await local.transaction("rw", local.items, local.pending, async () => {
         await local.change(
           id,
@@ -571,8 +637,6 @@
           ")",
       ))
     )
-      return;
-    if (ids.some((id) => listIds.has(id)) && !(await ask(tr("confirm_delete"))))
       return;
     const undoable = ids.filter((id) => !tags.some((t) => t.id === id));
     if (ids.includes(view)) view = "untagged";
@@ -713,32 +777,200 @@
   function toggle(t: Item) {
     void change(t.id, {}, t.completed ? "reopen" : "complete");
   }
-  async function move(target: string) {
-    if (!drag || drag === target) return;
-    const group = filtered.filter((t) => t.id !== drag);
-    const index = group.findIndex((t) => t.id === target);
-    const a = Number(group[index - 1]?.sortKey || 0),
-      b = Number(group[index]?.sortKey || 0);
-    if (b - a > 1)
-      await change(drag, {
-        sortKey: String(Math.floor((a + b) / 2)).padStart(13, "0"),
-      });
-    else {
-      group.splice(
-        index,
-        0,
-        tasks.find((t) => t.id === drag)!,
-      );
-      for (const [i, t] of group.entries())
-        await change(t.id, {
-          sortKey: String((i + 1) * 10000).padStart(13, "0"),
-        });
+  function writable(t: Item) {
+    return t.listId === user?.Inbox || ["owner", "editor"].includes(roles[t.listId]);
+  }
+  const tagSegments = $derived.by(() => {
+    const segments = new SvelteMap<string, string[]>();
+    let ids: string[] = [];
+    for (const [i, tag] of tags.entries()) {
+      if (!writable(tag)) {
+        ids = [];
+        continue;
+      }
+      if ((tags[i - 1]?.group || "") !== (tag.group || "")) ids = [];
+      ids.push(tag.id);
+      segments.set(tag.id, ids);
     }
-    drag = "";
+    return segments;
+  });
+  const stepIds = $derived(edit && writable(edit) ? edit.steps?.map((s) => s.id) : undefined);
+
+  type Source = {
+    kind: "task" | "step" | "tag";
+    ids: string[];
+    id: string;
+    title: string;
+    button: HTMLButtonElement;
+  };
+  let picked = $state.raw<Source>();
+  let destination = $state(-1);
+  let pointer: { source: Source; id: number; x: number; y: number; active: boolean } | undefined;
+  let frame = 0;
+
+  $effect.pre(() => {
+    void [layout, tagSegments, stepIds];
+    const focus = document.activeElement;
+    if (focus instanceof HTMLButtonElement && focus.classList.contains("grip")) {
+      void tick().then(() => {
+        if (document.activeElement === document.body && focus.isConnected)
+          focus.focus({ preventScroll: true });
+      });
+    }
+  });
+
+  function cancelMove() {
+    cancelAnimationFrame(frame);
+    const p = pointer;
+    pointer = undefined;
+    if (p?.source.button.hasPointerCapture(p.id)) p.source.button.releasePointerCapture(p.id);
+    picked = undefined;
+    destination = -1;
+  }
+  $effect(() => {
+    // Invalidate the captured segment when navigating or receiving new data.
+    void [layout, tagSegments, stepIds, menu, prefs, collapsed, limit, edit, db];
+    return cancelMove;
+  });
+
+  async function saveTags(local: Local, ids: string[], from: number, index: number) {
+    const start = tags.findIndex((t) => t.id === ids[0]);
+    const group = tags.slice(start, start + ids.length);
+    const [moved] = group.splice(from, 1);
+    group.splice(index, 0, moved);
+    const before = tags[start - 1], after = tags[start + ids.length];
+    const name = group[0].group || "";
+    const lower = (before?.group || "") === name ? before : undefined;
+    const upper = (after?.group || "") === name ? after : undefined;
+    const prev = group[index - 1] || lower, next = group[index + 1] || upper;
+    const a = prev ? Number(prev.sortKey) : 0;
+    const b = next ? Number(next.sortKey) : a + 20000;
+    const midpoint = Math.floor((a + b) / 2);
+    const single = Number.isSafeInteger(midpoint) && a >= 0 && midpoint > a && midpoint < b
+      && midpoint < 1e13 && (!prev || prev.sortKey?.length === 13) && (!next || next.sortKey?.length === 13);
+    const low = lower ? Number(lower.sortKey) : 0;
+    const high = upper ? Number(upper.sortKey) : 1e13;
+    const stride = Math.min(10000, Math.floor((high - low) / (ids.length + 1)));
+    if (!single && !(stride > 0)) throw Error("sortKey");
+    await local.transaction("rw", local.items, local.pending, async () => {
+      for (const [i, tag] of group.entries()) {
+        if (single && i !== index) continue;
+        const sortKey = String(single ? midpoint : low + (i + 1) * stride).padStart(13, "0");
+        if (sortKey !== tag.sortKey) await local.change(tag.id, { sortKey }, "patch", "tag");
+      }
+    });
+    void sync();
+  }
+
+  async function drop() {
+    const source = picked, to = destination, local = db;
+    cancelMove();
+    if (!source || !local || to < 0) return;
+    const { kind, ids, id, button } = source;
+    const from = ids.indexOf(id);
+    button.focus({ preventScroll: true });
+    if (from === to) return;
+    try {
+      if (kind === "step") {
+        const steps = edit!.steps!;
+        const [step] = steps.splice(from, 1);
+        steps.splice(to, 0, step);
+        return;
+      }
+      if (kind === "tag") {
+        await saveTags(local, ids, from, to);
+        return;
+      }
+      const moved = ids.slice();
+      moved.splice(from, 1);
+      moved.splice(to, 0, id);
+      const value = JSON.stringify(replaceSlots(saved!, ids, moved));
+      await local.meta.put({ key: orderKey, value });
+    } catch (e) {
+      show(e);
+    }
+  }
+  function activate(source: Source) {
+    if (!picked) {
+      picked = source;
+      destination = source.ids.indexOf(source.id);
+    } else if (picked.ids === source.ids && picked.id !== source.id) {
+      destination = source.ids.indexOf(source.id);
+      void drop();
+    } else cancelMove();
+  }
+  function startPointer(e: PointerEvent, source: Source) {
+    if (!e.isPrimary || e.button !== 0 || pointer) return;
+    source.button.setPointerCapture(e.pointerId);
+    pointer = { source, id: e.pointerId, x: e.clientX, y: e.clientY, active: false };
+  }
+  function locate(x: number, y: number) {
+    cancelAnimationFrame(frame);
+    destination = -1;
+    if (!picked) return;
+    const row = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-row]");
+    const target = row?.dataset.row;
+    if (!row || !target || row.dataset.kind !== picked.kind) return;
+    const index = picked.ids.indexOf(target);
+    if (index < 0) return;
+    const rect = row.getBoundingClientRect();
+    const slot = index + Number(y >= rect.top + rect.height / 2);
+    destination = slot - Number(slot > picked.ids.indexOf(picked.id));
+    const scroller = row.closest<HTMLElement>(".scroll, aside")!;
+    const { top, bottom } = scroller.getBoundingClientRect();
+    const delta = y < top + 48 && index > 0 ? -8
+      : y > bottom - 48 && index < picked.ids.length - 1 ? 8 : 0;
+    if (delta) frame = requestAnimationFrame(() => {
+      const previous = scroller.scrollTop;
+      scroller.scrollBy(0, delta);
+      if (scroller.scrollTop !== previous) locate(x, y);
+    });
+  }
+  function movePointer(e: PointerEvent) {
+    if (!pointer || pointer.id !== e.pointerId) return;
+    if (!pointer.active) {
+      if (Math.hypot(e.clientX - pointer.x, e.clientY - pointer.y) < 6) return;
+      pointer.active = true;
+      picked = pointer.source;
+    }
+    locate(e.clientX, e.clientY);
+  }
+  function endPointer(e: PointerEvent) {
+    if (!pointer || pointer.id !== e.pointerId) return;
+    if (pointer.active) {
+      locate(e.clientX, e.clientY);
+      void drop();
+    } else {
+      const source = pointer.source;
+      pointer = undefined;
+      activate(source);
+    }
+  }
+  function gripKey(e: KeyboardEvent) {
+    if (!picked || pointer || e.currentTarget !== picked.button) return;
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      e.stopPropagation();
+      void drop();
+    } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      e.preventDefault();
+      const to = destination + (e.key === "ArrowUp" ? -1 : 1);
+      if (to < 0 || to >= picked.ids.length) return;
+      const row = picked.button.closest(".scroll, aside")!
+        .querySelector(`[data-kind="${picked.kind}"][data-row="${CSS.escape(picked.ids[to])}"]`);
+      if (row) {
+        destination = to;
+        row.scrollIntoView({ block: "nearest" });
+      }
+    }
   }
   function key(e: KeyboardEvent) {
     if (document.querySelector("dialog[open]")) return;
     if (e.key === "Escape") {
+      if (picked || pointer) {
+        cancelMove();
+        return;
+      }
       prefs = menu = false;
       edit = undefined;
       checked = [];
@@ -786,19 +1018,6 @@
     link.download = "nordo." + format;
     link.click();
     URL.revokeObjectURL(link.href);
-  }
-  async function shift(item: Item, by: number) {
-    const group =
-      item.entityType === "list"
-        ? lists
-        : item.entityType === "tag"
-          ? tags
-          : filtered;
-    const other = group[group.findIndex((t) => t.id === item.id) + by];
-    if (!other) return;
-    await change(item.id, { sortKey: other.sortKey || "0000000000000" });
-    await change(other.id, { sortKey: item.sortKey || "0000000000000" });
-    edit = undefined;
   }
   async function transfer(file?: File) {
     if (!file || !db) return;
@@ -850,8 +1069,36 @@
   }
 </script>
 
+{#snippet grip(kind: Source["kind"], item: { id: string; title: string }, ids?: string[])}
+  {#if ids && ids.length > 1}
+    {const active = $derived(picked?.ids === ids && picked.id === item.id)}
+    {const target = $derived(picked?.ids === ids && ids[destination] === item.id && !active)}
+    <button
+      type="button"
+      class={["grip", {
+        held: active,
+        before: target && destination < ids.indexOf(picked!.id),
+        after: target && destination > ids.indexOf(picked!.id),
+      }]}
+      aria-label={tr("reorder") + " " + item.title}
+      onpointerdown={(e) => startPointer(e, { kind, ids, id: item.id, title: item.title, button: e.currentTarget })}
+      onpointermove={movePointer}
+      onpointerup={endPointer}
+      onpointercancel={cancelMove}
+      onlostpointercapture={(e) => { if (pointer?.id === e.pointerId) cancelMove(); }}
+      onclick={(e) => {
+        if (!e.detail) activate({ kind, ids, id: item.id, title: item.title, button: e.currentTarget });
+      }}
+      onkeydown={gripKey}
+    ><GripVertical size={18} /></button>
+  {/if}
+{/snippet}
+<div class="sr-only" aria-live="polite">
+  {#if picked}{tr("moving")} · {picked.title} · {destination + 1} / {picked.ids.length}{/if}
+</div>
 <ActionDialog {tr} />
 <svelte:window
+  onblur={cancelMove}
   onkeydown={key}
   ononline={sync}
   onoffline={() => (status = "offline")}
@@ -979,6 +1226,8 @@
           {#if tag.group && tags[i - 1]?.group !== tag.group}<h3>
               {tag.group}
             </h3>{/if}
+          <div class="tag-row" data-kind="tag" data-row={tag.id}>
+            {@render grip("tag", tag, tagSegments.get(tag.id))}
           <button
             class={{ active: view === tag.id }}
             onclick={() => {
@@ -991,10 +1240,9 @@
           >
             <span style:color={tag.color || "inherit"}>
               {tag.icon || "#"}
-            </span>{tag.title}{#if tag.listId !== user.Inbox}<small>
-                {lists.find((l) => l.id === tag.listId)?.title}
-              </small>{/if}
+            </span>{tag.title}
           </button>
+          </div>
         {/each}
         <button
           onclick={() => {
@@ -1002,7 +1250,7 @@
               id: crypto.randomUUID(),
               entityType: "tag",
               title: "",
-              listId: selected?.listId || user!.Inbox,
+              listId: user!.Inbox,
               version: 0,
               sortKey: String(Date.now()),
             });
@@ -1010,43 +1258,6 @@
           }}
         >
           <Plus size={18} />{tr("new_tag")}
-        </button>
-        <hr />
-        <h3>{tr("spaces")}</h3>
-        {#each lists as l, i (l.id)}
-          {#if l.group && lists[i - 1]?.group !== l.group}<h3>
-              {l.group}
-            </h3>{/if}
-          <button
-            class={{ active: view === l.id }}
-            onclick={() => {
-              query = "";
-              checked = [];
-              view = l.id;
-              menu = false;
-              edit = undefined;
-            }}
-          >
-            <span style:color={l.color || "inherit"}>
-              {l.icon || "☰"}
-            </span>{label(l)}
-          </button>
-        {/each}
-        <button
-          onclick={() => {
-            const id = crypto.randomUUID();
-            begin({
-              id,
-              title: "",
-              listId: id,
-              version: 0,
-              entityType: "list",
-              sortKey: Date.now().toString(),
-            });
-            menu = false;
-          }}
-        >
-          <Plus size={18} />{tr("new_list")}
         </button>
       </div>
       <button
@@ -1072,10 +1283,10 @@
           {query
             ? tr("search")
             : selected
-              ? label(selected)
+              ? selected.title
               : tr(view in strings ? (view as Key) : "untagged")}
         </h1>
-        {#if selected && !selected.inbox}<button
+        {#if selected}<button
             onclick={() => begin(selected!)}
             aria-label={tr("settings")}
           >
@@ -1102,24 +1313,12 @@
           >
             {tr("done")}
           </button>
-          <select
-            onchange={(e) => {
-              for (const id of checked)
-                void change(id, { listId: e.currentTarget.value });
-              checked = [];
-            }}
-          >
-            <option value="">
-              {tr("move")}
-            </option>{#each lists as l (l.id)}<option value={l.id}>
-                {label(l)}
-              </option>{/each}
-          </select>
           <button onclick={() => remove(checked)}>{tr("delete_task")}</button>
         </section>
       {/if}
       <div class="scroll">
-        {#each filtered.slice(0, limit) as t, i (t.id)}
+        {#each rows.slice(0, limit) as t, i (history.size && t.recurrenceId || t.id)}
+          {const entries = $derived(history.get(t.recurrenceId || t.id))}
           {#if groups[i] && groups[i - 1] !== groups[i]}
             <button
               class="section"
@@ -1134,7 +1333,39 @@
               {collapsed.includes(groups[i]!) ? "▸" : "▾"}
               {tr(groups[i]!)} · {groups.filter((x) => x === groups[i]).length}
             </button>{/if}
-          {#if !groups[i] || !collapsed.includes(groups[i]!)}
+          {#if entries}
+            <details class="history">
+              <summary>
+                <span>{t.title} · {tr("history")}</span>
+                <span>({entries.length})</span>
+                <ChevronRight size={20} aria-hidden="true" />
+              </summary>
+              {#each entries as occurrence (occurrence.id)}
+                {const date = $derived(occurrence.dueDate || tr("unscheduled"))}
+                {const completed = $derived(completionInstant(occurrence))}
+                <div class="child">
+                  <label>
+                    <input
+                      type="checkbox"
+                      class="completion"
+                      disabled={!writable(occurrence)}
+                      checked={!!occurrence.completed}
+                      onchange={() => toggle(occurrence)}
+                      aria-label={tr("done") + " " + occurrence.title + " " + date}
+                    />
+                  </label>
+                  <button class="name" onclick={() => begin(occurrence)}>
+                    <span class="sr-only">{occurrence.title}</span>
+                    <span>{tr("scheduled_for")} · {date}</span>
+                    {#if completed}
+                      <small>{tr("completed_on")} · {completed
+                        .toZonedDateTimeISO(Temporal.Now.timeZoneId()).toPlainDate().toString()}</small>
+                    {/if}
+                  </button>
+                </div>
+              {/each}
+            </details>
+          {:else if !groups[i] || !collapsed.includes(groups[i]!)}
             <div
               class={[
                 "task",
@@ -1145,19 +1376,17 @@
                 },
               ]}
               role="group"
-              draggable="true"
-              ondragstart={() => (drag = t.id)}
-              ondragover={(e) => e.preventDefault()}
-              ondrop={() => move(t.id)}
+              data-kind="task"
+              data-row={t.id}
             >
-              {#if !selectedTag || t.tagIds?.includes(view)}<label class="grip">
-                  <GripVertical size={14} /><input
+              {#if !selectedTag || t.tagIds?.includes(view)}
+                {@render grip("task", t, layout.segments.get(t.id))}
+                <input
                     type="checkbox"
                     aria-label={t.title}
                     value={t.id}
                     bind:group={checked}
                   />
-                </label>
                 <input
                   type="checkbox"
                   class="completion"
@@ -1239,7 +1468,7 @@
         {:else}<div class="empty">
             <CheckCircle size={36} />{tr("empty")}
           </div>{/each}
-        {#if filtered.length > limit}<button onclick={() => (limit += 100)}>
+        {#if rows.length > limit}<button onclick={() => (limit += 100)}>
             {tr("more")}
           </button>{/if}
       </div>
@@ -1271,13 +1500,6 @@
           <X size={20} />
         </button>
         {#if edit}
-          {#if items.some((t) => t.id === edit?.id)}<div class="actions">
-              <button onclick={() => shift(edit!, -1)}>
-                {tr("sort_up")}
-              </button><button onclick={() => shift(edit!, 1)}>
-                {tr("sort_down")}
-              </button>
-            </div>{/if}
           <input
             class="title"
             placeholder={tr("add")}
@@ -1298,20 +1520,7 @@
                   </button>
                 {/each}
               </div>{/if}
-            <select
-              class="select"
-              aria-label={tr("spaces")}
-              bind:value={edit.listId}
-              onchange={() => {
-                edit!.tagIds = [];
-                edit!.steps?.forEach((s) => (s.tagIds = []));
-              }}
-            >
-              {#each lists as l (l.id)}<option value={l.id}>
-                  {label(l)}
-                </option>{/each}
-            </select>
-            <button
+            {#if !edit.recurrence}<button
               class="action"
               onclick={async () => {
                 if (edit) {
@@ -1325,7 +1534,7 @@
             >
               <Sun size={18} />{tr("day")}
               {personal.get(edit.id)?.myDayDate === day ? "✓" : ""}
-            </button>
+            </button>{/if}
             <strong>
               {tr("tags")} · {tagTarget
                 ? owner === edit
@@ -1362,20 +1571,9 @@
               </button>
             </form>
             <strong>{tr("steps")}</strong>
-            {#each edit.steps || [] as s, i (s.id)}<div class="step">
-                {#if edit.steps!.length > 1}<button
-                    disabled={!i}
-                    aria-label={tr("sort_up")}
-                    onclick={() => moveStep(i, -1)}
-                  >
-                    ↑
-                  </button><button
-                    disabled={i === edit.steps!.length - 1}
-                    aria-label={tr("sort_down")}
-                    onclick={() => moveStep(i, 1)}
-                  >
-                    ↓
-                  </button>{/if}
+            {#each edit.steps || [] as s (s.id)}
+              <div class="step" data-kind="step" data-row={s.id}>
+                {@render grip("step", s, stepIds)}
                 <input
                   type="checkbox"
                   aria-label={tr("done") + " " + s.title}
@@ -1663,18 +1861,6 @@
               placeholder={tr("group_name")}
               bind:value={edit.group}
             />
-            {#if edit.entityType === "list" && edit.version}<button
-                onclick={() => share(edit!.id)}
-              >
-                {tr("share")}
-              </button><Access
-                {user}
-                list={edit.id}
-                {tr}
-                close={() => (edit = undefined)}
-                refresh={sync}
-                fail={show}
-              />{/if}
           {/if}
           <div class="actions save-bar">
             <button class="btn btn-primary" onclick={save}>{tr("save")}</button>
@@ -1742,6 +1928,24 @@
             </label>
           </section>
           <section>
+            <h3>{tr("spaces")}</h3>
+            {#each lists as list (list.id)}
+              <details>
+                <summary>{label(list)}</summary>
+                {#if list.id === user.Inbox || roles[list.id] === "owner"}
+                  <button onclick={() => share(list.id)}>{tr("share")}</button>
+                {/if}
+                <Access
+                  {user}
+                  list={list.id}
+                  owner={list.id === user.Inbox || roles[list.id] === "owner"}
+                  {tr}
+                  close={() => (prefs = false)}
+                  refresh={sync}
+                  fail={show}
+                />
+              </details>
+            {/each}
             {#key user.ID}<Webhooks {user} {lists} {zh} fail={show} />{/key}
             <button
               onclick={async () => {

@@ -11,9 +11,10 @@ Nordo is an offline task manager for Android and the web. Start on Android witho
 ## What you can do
 
 - Create tasks via [inbound webhooks](spec/webhooks.md) or subscribe to status changes, reminders and overdue tasks in Web settings. Android automatically merges local data on first sign-in.
-- Collect tasks in Inbox or custom lists, add steps and notes, mark important items, search, reorder, duplicate and undo deletion.
-- Plan today independently of deadlines. Review overdue items, completed tasks and suggestions.
-- Repeat tasks on a schedule, keep completion history and receive local Android notifications.
+- Organize tasks and steps with tags. On Android, Back returns from any task list to the main menu.
+- Recurring tasks appear in My Day only when their reminder falls today.
+- Drag unfinished tasks within a section. Each view keeps its own order on this device. On Android, long-press the task. On the web, use the handle or press Space, move with the arrow keys and confirm with Enter. Subtask and tag order sync across devices.
+- Open a series in Completed or Overdue to see individual dates and mark a missed occurrence complete.
 - Share a list with editors or viewers. Edit offline and synchronize when the server returns.
 - Use English or Simplified Chinese. Export JSON or CSV and preview imports.
 

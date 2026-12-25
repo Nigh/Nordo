@@ -5,6 +5,7 @@
   let {
     user,
     list,
+    owner,
     tr,
     close,
     refresh,
@@ -12,6 +13,7 @@
   }: {
     user: User;
     list?: string;
+    owner?: boolean;
     tr: (key: keyof typeof strings) => string;
     close: () => void;
     refresh: () => Promise<void>;
@@ -50,7 +52,7 @@
   }
 </script>
 
-{#if list}
+{#if list && owner}
   <button
     onclick={() =>
       run(async () => {
@@ -74,6 +76,7 @@
       <button onclick={() => run(() => member(id, ""))}>{tr("revoke")}</button>
     {/if}
   {/each}
+{:else if list}
   <button onclick={() => run(() => member(user.ID, ""))}>{tr("leave")}</button>
 {:else}
   <button onclick={() => run(() => password())}>{tr("change_password")}</button>

@@ -76,6 +76,7 @@ patch
 delete
 restore
 complete
+advance
 reopen
 move
 reorder
@@ -87,6 +88,7 @@ reorder
 - 显式 `null` 表示清除允许为空的字段。
 - 未知字段、只读字段及非法组合必须拒绝。
 - `complete`、`move`、`restore` 等涉及多个实体的操作具有独立业务语义。
+- `sync/state` 的 roles 按 listId 返回本人的权限。仅 owner、editor 自动推进。存在 `advance` 待发送时要求 `advanceVersion: 1`，旧服务保留队列。`advance` 返回未变的父项，新实例通过 pull 获取，见 [重复任务](recurrence.md)。
 - 服务端从认证上下文确定用户身份。
 - 设备必须属于当前会话。
 - 批量请求默认最多 100 个操作。

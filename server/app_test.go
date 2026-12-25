@@ -112,6 +112,13 @@ func TestSync(t *testing.T) {
 	}
 	invite = req("invite", M{"listId": u.Inbox, "role": "viewer"}, key, 200)
 	req("accept", M{"token": invite["token"]}, other, 200)
+	state := req("sync/state", nil, other, 200)
+	if state["advanceVersion"] != float64(1) || state["roles"].(M)[u.Inbox] != "viewer" || state["roles"].(M)[bob.Inbox] != "owner" {
+		t.Fatal("incorrect sync capabilities")
+	}
+	if a.mutate(bob, Mutation{uuid.NewString(), bob.Device, id, "task", "advance", v, M{}})["status"] != 403 {
+		t.Fatal("viewer advanced a series")
+	}
 	old := req("sync/snapshot", nil, other, 200)
 	for _, items := range []any{old["changes"], req("export", nil, other, 200)["items"]} {
 		inboxes := 0
@@ -135,6 +142,66 @@ func TestSync(t *testing.T) {
 	req("sync/pull?cursor="+str(old["cursor"]), nil, other, 410)
 	if len(req("sync/snapshot", nil, other, 200)["changes"].([]any)) != 1 {
 		t.Fatal("revoked")
+	}
+}
+func TestScheduledHistory(t *testing.T) {
+	var fixture struct {
+		ScheduledHistory struct {
+			First, Today, Complete, ActiveToday string
+			Overdue                            []string
+		}
+	}
+	raw, e := os.ReadFile("../spec/fixtures/contract.json")
+	check(e)
+	check(json.Unmarshal(raw, &fixture))
+	f := fixture.ScheduledHistory
+	a, e := Open(t.TempDir(), "")
+	check(e)
+	defer a.DB.Close()
+	u := account{ID: uuid.NewString(), Device: uuid.NewString(), Inbox: uuid.NewString()}
+	_, e = a.DB.Exec("insert into users(id,name,hash) values(?,'tester','x')", u.ID)
+	check(e)
+	send := func(id, kind, op string, patch M) M {
+		r := a.mutate(u, Mutation{uuid.NewString(), u.Device, id, kind, op, 0, patch})
+		if r["error"] != nil {
+			t.Fatal(op, r["error"])
+		}
+		return r["entity"].(M)
+	}
+	send(u.Inbox, "list", "create", M{"title": "Inbox"})
+	// Keep fixture dates relative to the server clock.
+	today, e := time.Parse(time.DateOnly, f.Today)
+	check(e)
+	now := time.Now().UTC()
+	shift := func(s string) string {
+		d, err := time.Parse(time.DateOnly, s)
+		check(err)
+		return now.Add(d.Sub(today)).Format(time.DateOnly)
+	}
+	root := uuid.New()
+	send(root.String(), "task", "create", M{"listId": u.Inbox, "title": "daily", "dueDate": shift(f.First), "recurrence": M{"frequency": "daily", "timeZone": "UTC"}})
+	send(uuid.NewSHA1(root, []byte(u.ID)).String(), "personal", "create", M{"listId": u.Inbox, "taskId": root.String(), "title": "personal", "reminder": shift(f.First) + "T08:00:00Z"})
+	child := func(seq string) string { return uuid.NewSHA1(root, []byte(seq)).String() }
+	for _, id := range []string{root.String(), root.String(), child("1"), child("2")} {
+		if send(id, "task", "advance", M{})["completed"] != false {
+			t.Fatal("advancing completed the parent")
+		}
+	}
+	if r := a.mutate(u, Mutation{uuid.NewString(), u.Device, child("3"), "task", "advance", 0, M{}}); r["status"] != 422 {
+		t.Fatal("advanced into the future")
+	}
+	if b := send(child("1"), "task", "complete", M{}); b["dueDate"] != shift(f.Complete) || b["completedAt"] == nil {
+		t.Fatal("wrong date completed")
+	}
+	var dates, reminder string
+	check(a.DB.QueryRow(`select group_concat(json_extract(body,'$.dueDate'),',' order by json_extract(body,'$.dueDate'))
+		from entities where kind='task' and not json_extract(body,'$.completed')`).Scan(&dates))
+	if dates != strings.Join([]string{shift(f.Overdue[0]), shift(f.Overdue[1]), shift(f.ActiveToday)}, ",") {
+		t.Fatal("completion changed other occurrences", dates)
+	}
+	check(a.DB.QueryRow("select json_extract(body,'$.reminder') from entities where kind='personal' and json_extract(body,'$.taskId')=?", child("3")).Scan(&reminder))
+	if reminder != shift(f.Today)+"T08:00:00Z" {
+		t.Fatal("reminder did not follow the schedule")
 	}
 }
 func TestBackup(t *testing.T) {

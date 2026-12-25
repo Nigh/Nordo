@@ -24,16 +24,12 @@
     "已逾期"
   ],
   "inbox": [
-    "Personal space",
-    "个人空间"
+    "Inbox",
+    "收件箱"
   ],
   "add": [
     "Add a task",
     "添加任务"
-  ],
-  "new_list": [
-    "New space",
-    "新建空间"
   ],
   "search": [
     "Search tasks",
@@ -311,9 +307,25 @@
     "Dynamic colors",
     "动态颜色"
   ],
-  "select_items": [
-    "Select",
-    "选择"
+  "more_views": [
+    "More views",
+    "更多视图"
+  ],
+  "reorder": [
+    "Reorder",
+    "调整顺序"
+  ],
+  "moving": [
+    "Choose a destination",
+    "选择移动位置"
+  ],
+  "expanded_state": [
+    "Expanded",
+    "已展开"
+  ],
+  "collapsed_state": [
+    "Collapsed",
+    "已收起"
   ],
   "rename": [
     "Name",
@@ -340,12 +352,12 @@
     "成员"
   ],
   "leave": [
-    "Leave space",
+    "Leave sharing",
     "退出共享"
   ],
   "choose": [
-    "Choose a space",
-    "选择空间"
+    "Choose destination",
+    "选择保存位置"
   ],
   "last_sync": [
     "Last sync",
@@ -398,10 +410,6 @@
   "owner": [
     "Owner",
     "所有者"
-  ],
-  "confirm_delete": [
-    "Delete this space and its tasks?",
-    "删除此空间及其中的任务？"
   ],
   "enable": [
     "Enable",
@@ -484,8 +492,20 @@
     "移除此标签？任务和子任务都会保留。"
   ],
   "spaces": [
-    "Spaces",
-    "空间"
+    "Shared access",
+    "共享权限"
+  ],
+  "history": [
+    "Occurrence history",
+    "重复记录"
+  ],
+  "completed_on": [
+    "Completed on",
+    "完成于"
+  ],
+  "scheduled_for": [
+    "Scheduled for",
+    "计划日期"
   ],
   "not_todo": [
     "Not to Do",
@@ -564,8 +584,8 @@
     "假设按期完成"
   ],
   "upgrade": [
-    "Update the server to sync tags.",
-    "请更新服务端以同步标签。"
+    "Update the server to sync.",
+    "请更新服务端后再同步。"
   ],
   "year_label": [
     "Year",
