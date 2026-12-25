@@ -174,9 +174,9 @@ data class Item(
 fun Item.inMyDay(today: String, zone: ZoneId = ZoneId.systemDefault()): Boolean =
     !notToDo && deletedAt == null &&
         if (recurrence == null) myDayDate == today || doing && !completed
-        else !completed && reminder?.let {
+        else reminder?.let {
             Instant.parse(it).atZone(zone).toLocalDate().toString() == today
-        } == true
+        } == true && (!completed || completionInstant?.atZone(zone)?.toLocalDate()?.toString() == today)
 
 val Item.series: String get() = recurrenceId ?: id
 
@@ -332,8 +332,9 @@ interface Store {
         AND (:list IS NULL OR listId=:list)
         AND (:day IS NULL OR
             (recurrence IS NULL AND (myDayDate=:day OR (doing=1 AND completed=0))) OR
-            (recurrence IS NOT NULL AND completed=0 AND notToDo=0 AND reminder IS NOT NULL
-             AND date(reminder,'localtime')=:day))
+            (recurrence IS NOT NULL AND notToDo=0 AND reminder IS NOT NULL
+             AND date(reminder,'localtime')=:day
+             AND (completed=0 OR (completedAt IS NOT NULL AND date(completedAt,'localtime')=:day))))
         AND (:includeDropped OR notToDo=0)
         AND (:done IS NULL OR completed=:done)
         AND (:star=0 OR important=1)
@@ -567,8 +568,17 @@ class Repo(val context: Context, val workspace: String = "local") {
             }
             val updated =
                 when (op) {
-                    "complete" ->
-                        current.copy(completed = true, doing = false, completedAt = now.toString())
+                    "complete" -> {
+                        val todayLocal = now.atZone(ZoneId.systemDefault()).toLocalDate().toString()
+                        val myDay = if (current.recurrence == null && current.doing && current.myDayDate != todayLocal)
+                            todayLocal else current.myDayDate
+                        current.copy(
+                            completed = true,
+                            doing = false,
+                            myDayDate = myDay,
+                            completedAt = now.toString(),
+                        )
+                    }
                     "reopen" -> current.copy(completed = false, completedAt = null)
                     "delete" -> current.copy(deletedAt = now.toString())
                     "restore" -> current.copy(deletedAt = null)
@@ -640,7 +650,7 @@ class Repo(val context: Context, val workspace: String = "local") {
                 if (
                     item.entityType == "task" &&
                         (updated.doing != (old?.doing ?: false) ||
-                            item.myDayDate != old?.myDayDate ||
+                            updated.myDayDate != old?.myDayDate ||
                             item.reminder != old?.reminder)
                 ) {
                     val pid = derived(item.id, requireNotNull(store.meta("user")))
@@ -653,7 +663,7 @@ class Repo(val context: Context, val workspace: String = "local") {
                             "personal",
                             taskId = item.id,
                             version = before?.version ?: 0,
-                            myDayDate = item.myDayDate,
+                            myDayDate = updated.myDayDate,
                             doing = updated.doing,
                             reminder = item.reminder,
                         )
@@ -674,9 +684,9 @@ class Repo(val context: Context, val workspace: String = "local") {
                                                 put("taskId", item.id)
                                             }
                                             if (
-                                                before == null || before.myDayDate != item.myDayDate
+                                                before == null || before.myDayDate != updated.myDayDate
                                             )
-                                                put("myDayDate", item.myDayDate)
+                                                put("myDayDate", updated.myDayDate)
                                             if (before?.doing != updated.doing)
                                                 put("doing", updated.doing)
                                             if (before == null || before.reminder != item.reminder)

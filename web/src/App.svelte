@@ -1,6 +1,7 @@
 <script lang="ts">
   import ActionDialog, { ask } from "./ActionDialog.svelte";
   import { onMount, tick } from "svelte";
+  import { cubicOut } from "svelte/easing";
   import { SvelteMap } from "svelte/reactivity";
   import { liveQuery } from "dexie";
   import { registerSW } from "virtual:pwa-register";
@@ -90,7 +91,6 @@
   let original: Item | undefined;
   let edit = $state<Item>(),
     day = $state(today()),
-    checked = $state<string[]>([]),
     undo = $state<string[]>([]);
   let mode = $state<"login" | "register" | "setup">("login"),
     name = $state(""),
@@ -157,6 +157,32 @@
   const selected = $derived(tags.find((i) => i.id === view));
   const selectedTag = $derived(query.trim() ? undefined : selected);
   let collapsed = $state<Key[]>([]);
+  let animateAt = 0;
+  let reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  $effect(() => {
+    void [view, query, db];
+    animateAt = performance.now() + 80;
+  });
+  function taskMotion(node: HTMLElement, { enter }: { enter: boolean }) {
+    if (reducedMotion || performance.now() < animateAt) return { duration: 0 };
+    const height = node.getBoundingClientRect().height;
+    return {
+      duration: enter ? 260 : 220,
+      easing: cubicOut,
+      css: (t: number) => {
+        const y = enter ? (1 - t) * -10 : 0;
+        const x = enter ? 0 : (1 - t) * 18;
+        const s = 0.97 + 0.03 * t;
+        return `opacity:${t};min-height:0;max-height:${height * t}px;padding-top:${5 * t}px;padding-bottom:${5 * t}px;transform:translate3d(${x}px,${y}px,0) scale(${s});overflow:hidden;border-bottom-color:color-mix(in srgb,currentColor ${Math.round(12 * t)}%,transparent);`;
+      },
+    };
+  }
+  function taskEnter(node: HTMLElement) {
+    return taskMotion(node, { enter: true });
+  }
+  function taskExit(node: HTMLElement) {
+    return taskMotion(node, { enter: false });
+  }
   const orderKey = $derived("taskOrder/v1/" + (query.trim() ? "search"
     : selectedTag ? "tag/" + view : "smart/" + view));
   let saved = $state.raw<string[]>();
@@ -455,7 +481,6 @@
       items = a;
       if (!(view in strings) && !a.some((t) => t.id === view && !t.deletedAt)) {
         view = "untagged";
-        checked = [];
         edit = undefined;
       }
       conflicts = b;
@@ -641,7 +666,6 @@
     const undoable = ids.filter((id) => !tags.some((t) => t.id === id));
     if (ids.includes(view)) view = "untagged";
     for (const id of ids) await change(id, {}, "delete");
-    checked = [];
     edit = undefined;
     undo = undoable;
     clearTimeout(timer);
@@ -805,8 +829,44 @@
   };
   let picked = $state.raw<Source>();
   let destination = $state(-1);
-  let pointer: { source: Source; id: number; x: number; y: number; active: boolean } | undefined;
+  let dragOffsetY = $state(0);
+  let dragHeight = $state(0);
+  let pointer: {
+    source: Source;
+    id: number;
+    x: number;
+    y: number;
+    startY: number;
+    startScroll: number;
+    scroller: HTMLElement | null;
+    active: boolean;
+  } | undefined;
   let frame = 0;
+
+  function rowShift(kind: Source["kind"], ids: string[] | undefined, id: string) {
+    if (!picked || !ids || picked.kind !== kind || picked.ids !== ids) return 0;
+    const from = ids.indexOf(picked.id);
+    const index = ids.indexOf(id);
+    if (from < 0 || index < 0 || destination < 0 || index === from) return 0;
+    const h = dragHeight || 58;
+    if (from < destination && index > from && index <= destination) return -h;
+    if (from > destination && index >= destination && index < from) return h;
+    return 0;
+  }
+  function dragProps(kind: Source["kind"], ids: string[] | undefined, id: string) {
+    const inSeg = !!picked && !!ids && picked.kind === kind && picked.ids === ids;
+    const held = inSeg && picked!.id === id;
+    const shift = inSeg && !held ? rowShift(kind, ids, id) : 0;
+    return {
+      dragging: held && !!pointer?.active,
+      shifting: inSeg && !held,
+      style: held && pointer?.active
+        ? `transform:translate3d(0,${dragOffsetY}px,0) scale(1.018);`
+        : shift
+          ? `transform:translate3d(0,${shift}px,0);`
+          : undefined,
+    };
+  }
 
   $effect.pre(() => {
     void [layout, tagSegments, stepIds];
@@ -826,6 +886,8 @@
     if (p?.source.button.hasPointerCapture(p.id)) p.source.button.releasePointerCapture(p.id);
     picked = undefined;
     destination = -1;
+    dragOffsetY = 0;
+    dragHeight = 0;
   }
   $effect(() => {
     // Invalidate the captured segment when navigating or receiving new data.
@@ -902,7 +964,18 @@
   function startPointer(e: PointerEvent, source: Source) {
     if (!e.isPrimary || e.button !== 0 || pointer) return;
     source.button.setPointerCapture(e.pointerId);
-    pointer = { source, id: e.pointerId, x: e.clientX, y: e.clientY, active: false };
+    const row = source.button.closest<HTMLElement>("[data-row]");
+    const scroller = row?.closest<HTMLElement>(".scroll, aside") ?? null;
+    pointer = {
+      source,
+      id: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      startY: e.clientY,
+      startScroll: scroller?.scrollTop ?? 0,
+      scroller,
+      active: false,
+    };
   }
   function locate(x: number, y: number) {
     cancelAnimationFrame(frame);
@@ -923,7 +996,11 @@
     if (delta) frame = requestAnimationFrame(() => {
       const previous = scroller.scrollTop;
       scroller.scrollBy(0, delta);
-      if (scroller.scrollTop !== previous) locate(x, y);
+      if (scroller.scrollTop !== previous) {
+        if (pointer?.active)
+          dragOffsetY = (y - pointer.startY) + (scroller.scrollTop - pointer.startScroll);
+        locate(x, y);
+      }
     });
   }
   function movePointer(e: PointerEvent) {
@@ -931,8 +1008,13 @@
     if (!pointer.active) {
       if (Math.hypot(e.clientX - pointer.x, e.clientY - pointer.y) < 6) return;
       pointer.active = true;
+      const row = pointer.source.button.closest<HTMLElement>("[data-row]");
+      dragHeight = row?.getBoundingClientRect().height || 58;
+      pointer.startY = e.clientY;
+      pointer.startScroll = pointer.scroller?.scrollTop ?? 0;
       picked = pointer.source;
     }
+    dragOffsetY = (e.clientY - pointer.startY) + ((pointer.scroller?.scrollTop ?? 0) - pointer.startScroll);
     locate(e.clientX, e.clientY);
   }
   function endPointer(e: PointerEvent) {
@@ -973,7 +1055,6 @@
       }
       prefs = menu = false;
       edit = undefined;
-      checked = [];
       query = "";
     }
     if (e.isComposing || !(e.metaKey || e.ctrlKey)) return;
@@ -1199,7 +1280,6 @@
             class={{ active: !query && view === id }}
             onclick={() => {
               query = "";
-              checked = [];
               menu = false;
               view = id;
               edit = undefined;
@@ -1216,7 +1296,6 @@
             view = "untagged";
             menu = false;
             query = "";
-            checked = [];
             edit = undefined;
           }}
         >
@@ -1226,7 +1305,13 @@
           {#if tag.group && tags[i - 1]?.group !== tag.group}<h3>
               {tag.group}
             </h3>{/if}
-          <div class="tag-row" data-kind="tag" data-row={tag.id}>
+          {const tagDrag = $derived(dragProps("tag", tagSegments.get(tag.id), tag.id))}
+          <div
+            class={["tag-row", { "dragging-row": tagDrag.dragging, "shifting-row": tagDrag.shifting }]}
+            style={tagDrag.style}
+            data-kind="tag"
+            data-row={tag.id}
+          >
             {@render grip("tag", tag, tagSegments.get(tag.id))}
           <button
             class={{ active: view === tag.id }}
@@ -1234,7 +1319,6 @@
               view = tag.id;
               menu = false;
               query = "";
-              checked = [];
               edit = undefined;
             }}
           >
@@ -1303,19 +1387,6 @@
           day: "numeric",
         }).format(new Date(day + "T12:00"))}
       </p>
-      {#if checked.length}
-        <section class="actions">
-          <button
-            onclick={() => {
-              for (const id of checked) void change(id, {}, "complete");
-              checked = [];
-            }}
-          >
-            {tr("done")}
-          </button>
-          <button onclick={() => remove(checked)}>{tr("delete_task")}</button>
-        </section>
-      {/if}
       <div class="scroll">
         {#each rows.slice(0, limit) as t, i (history.size && t.recurrenceId || t.id)}
           {const entries = $derived(history.get(t.recurrenceId || t.id))}
@@ -1366,6 +1437,7 @@
               {/each}
             </details>
           {:else if !groups[i] || !collapsed.includes(groups[i]!)}
+            {const rowDrag = $derived(dragProps("task", layout.segments.get(t.id), t.id))}
             <div
               class={[
                 "task",
@@ -1373,20 +1445,19 @@
                   undated: groups[i] === "unscheduled",
                   done: t.completed,
                   active: t.id === edit?.id,
+                  "dragging-row": rowDrag.dragging,
+                  "shifting-row": rowDrag.shifting,
                 },
               ]}
+              style={rowDrag.style}
+              in:taskEnter
+              out:taskExit
               role="group"
               data-kind="task"
               data-row={t.id}
             >
               {#if !selectedTag || t.tagIds?.includes(view)}
                 {@render grip("task", t, layout.segments.get(t.id))}
-                <input
-                    type="checkbox"
-                    aria-label={t.title}
-                    value={t.id}
-                    bind:group={checked}
-                  />
                 <input
                   type="checkbox"
                   class="completion"
@@ -1572,7 +1643,13 @@
             </form>
             <strong>{tr("steps")}</strong>
             {#each edit.steps || [] as s (s.id)}
-              <div class="step" data-kind="step" data-row={s.id}>
+              {const stepDrag = $derived(dragProps("step", stepIds, s.id))}
+              <div
+                class={["step", { "dragging-row": stepDrag.dragging, "shifting-row": stepDrag.shifting }]}
+                style={stepDrag.style}
+                data-kind="step"
+                data-row={s.id}
+              >
                 {@render grip("step", s, stepIds)}
                 <input
                   type="checkbox"

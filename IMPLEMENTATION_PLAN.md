@@ -2189,3 +2189,11 @@ docs/
 - 主任务顺序按本机账号和视图保存，已完成按完成瞬间倒序。Web 支持抓手和键盘；Android 长按任务或步骤抓手，取消多选。重复历史按系列展开，子行显示计划日和完成日。
 - Android 一级菜单固定两排常用入口，更多视图使用底部弹层；横屏和大字体下入口随标签滚动。模拟器已检查横竖屏、大小屏、深浅主题和 1.5 倍字体。Web 已检查 360、768、1440px、长标题、中英文与深浅主题。
 - Web check、lint、data.test.ts 29 项、make build-server、Chromium 离线端到端通过。Android RuleTest、ContractTest、调试包及测试包构建通过。scripts/device-test 七组用例与 cross.mjs 通过，双向同步后各端顺序独立，排序未改变服务端任务版本与 sortKey。
+
+### 2026-12-25 交互与动画优化
+
+- 移除 Web 任务前多选框与批量操作栏，同步更新产品契约与 `offline.spec.ts`。
+- 调整双端 My Day 规则：当天完成的非重复 `doing` 任务（完成时补写 `myDayDate` 并入队同步）以及提醒在当天的重复任务（当天完成时）继续保留在 My Day 中。
+- Web 新增任务添加/移除平滑高度、位移与缩放过渡（遵循 `prefers-reduced-motion`），升级任务、步骤和标签拖拽排序为实时跟手位移与邻行平滑让位动画。
+- Android `LazyColumn` 增加 `animateItem` 增删与重排动画，升级 `TaskDrag` 与 `StepDrag` 为带缩放、阴影、跟手平移与弹性让位动画；在 list 界面空白处（顶栏、空状态及列表空白区域）支持左右滑动切换清单，不与任务卡片滑动及拖拽排序冲突。
+- `make test` 通过（Go 测试与 vet、Web `svelte-check` 0 errors/0 warnings、`eslint`、29 项单测、Android `testDebugUnitTest` 与 `lintDebug`）。未在本轮运行真机/模拟器 UI 回归。

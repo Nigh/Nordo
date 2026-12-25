@@ -112,10 +112,7 @@ test("setup, persist, reload offline, reconnect and logout", async ({
   await reviewHandle.click();
   await handles.first().click();
   await expect(titles).toHaveText([review, book, coffee]);
-  const select = main.getByRole("checkbox", { name: book, exact: true });
-  await select.check();
-  await expect(main.locator(".actions").getByText("Delete")).toBeVisible();
-  await select.uncheck();
+  await expect(main.getByRole("checkbox", { name: book, exact: true })).toHaveCount(0);
   await page.getByText(book, { exact: true }).click();
   await expect(detail).toBeVisible();
   expect((await page.locator(".shell").boundingBox())?.width).toBe(1480);

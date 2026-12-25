@@ -1,15 +1,20 @@
 package io.github.nigh.nordo
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
-import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.*
@@ -18,6 +23,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.zIndex
 
 internal class StepDrag(private val scroll: ScrollState) {
     private val rows = mutableMapOf<String, Rect>()
@@ -27,6 +33,8 @@ internal class StepDrag(private val scroll: ScrollState) {
     private var target by mutableStateOf<String?>(null)
     private var after by mutableStateOf(false)
     private var pointer = Offset.Zero
+    private var startPointerY by mutableFloatStateOf(0f)
+    private var startScroll by mutableIntStateOf(0)
     private var speed by mutableFloatStateOf(0f)
 
     fun cancel(): Boolean {
@@ -60,9 +68,24 @@ internal class StepDrag(private val scroll: ScrollState) {
         speed = 0f
     }
 
+    private fun siblingShift(steps: List<Step>, index: Int): Float {
+        val fromId = source ?: return 0f
+        val toId = target ?: return 0f
+        val from = steps.indexOfFirst { it.id == fromId }
+        val hit = steps.indexOfFirst { it.id == toId }
+        if (from < 0 || hit < 0 || index == from) return 0f
+        val slot = hit + if (after) 1 else 0
+        val dest = if (slot > from) slot - 1 else slot
+        val h = rows[fromId]?.height ?: 56f
+        return when {
+            from < dest && index in (from + 1)..dest -> -h
+            from > dest && index in dest until from -> h
+            else -> 0f
+        }
+    }
+
     @Composable
     fun Rows(steps: List<Step>, change: (List<Step>) -> Unit, content: @Composable RowScope.(Step) -> Unit) {
-        val primary = MaterialTheme.colorScheme.primary
         val surface = MaterialTheme.colorScheme.surface
         val edge = with(androidx.compose.ui.platform.LocalDensity.current) { 48.dp.toPx() }
         LaunchedEffect(speed, steps) {
@@ -78,21 +101,38 @@ internal class StepDrag(private val scroll: ScrollState) {
                 key(step.id) {
                     DisposableEffect(step.id) { onDispose { rows.remove(step.id) } }
                     val lifted = source == step.id
+                    val scale by animateFloatAsState(
+                        if (lifted) 1.03f else 1f,
+                        spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
+                        label = "stepScale",
+                    )
+                    val elevation by animateDpAsState(
+                        if (lifted) 8.dp else 0.dp,
+                        spring(stiffness = Spring.StiffnessMediumLow),
+                        label = "stepElevation",
+                    )
+                    val shift by animateFloatAsState(
+                        if (lifted || source == null) 0f else siblingShift(steps, index),
+                        spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMedium),
+                        label = "stepShift",
+                    )
+                    val offsetY = if (lifted) (pointer.y - startPointerY) + (scroll.value - startScroll) else shift
                     Row(
                         Modifier.fillMaxWidth()
                             .onGloballyPositioned {
                                 // Unclipped bounds keep the midpoint stable at viewport edges.
                                 rows[step.id] = Rect(it.positionInWindow(), it.size.toSize())
                             }
-                            .then(if (lifted) Modifier.shadow(4.dp).background(surface).alpha(.6f) else Modifier)
-                            .drawWithContent {
-                                drawContent()
-                                if (target == step.id && !lifted) {
-                                    val width = 2.dp.toPx()
-                                    val y = if (after) size.height - width / 2 else width / 2
-                                    drawLine(primary, Offset(0f, y), Offset(size.width, y), width)
-                                }
+                            .zIndex(if (lifted) 10f else 0f)
+                            .graphicsLayer {
+                                scaleX = scale
+                                scaleY = scale
+                                shadowElevation = elevation.toPx()
+                                shape = RoundedCornerShape(8.dp)
+                                alpha = if (lifted) 0.94f else 1f
+                                translationY = offsetY
                             }
+                            .then(if (lifted) Modifier.background(surface, RoundedCornerShape(8.dp)) else Modifier)
                             .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -132,7 +172,10 @@ internal class StepDrag(private val scroll: ScrollState) {
                     try {
                         detectDragGesturesAfterLongPress(
                             onDragStart = {
-                                pointer = coordinates.value!!.localToWindow(it)
+                                val pos = coordinates.value!!.localToWindow(it)
+                                pointer = pos
+                                startPointerY = pos.y
+                                startScroll = scroll.value
                                 source = step.id
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             },
